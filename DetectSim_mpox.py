@@ -1,4 +1,4 @@
-# Used for simulating WES and clinical detection times for cholera in some city
+# Used for simulating WES and clinical detection times for mpox in some city
 
 # IMPORTANT: For cholera, asymptomatic patients are a majority (~80%), and only
 # product about 10^3 copies/10 mL per stool, which is below the LOD at the lab.
@@ -19,6 +19,7 @@ import scipy.stats as sps
 N_SIM = 10000
 np.random.seed(44)
 M = 1e3  # Big M value for when detection time doesn't occur
+Mpatient = 5000  # Big M value, in number of patients, for when simulation stops (under low WES or HC coverage)
 
 # CITY-BASED INPUTS
 h = 0.53  # healthcare coverage
@@ -194,7 +195,8 @@ for sim in range(N_SIM):  # Main simulation loop
     curr_t = 0  # initialize the start day of the outbreak
     # Continue until all patients have exited the simulation OR both detection times have been identified
     # OR until max time reached
-    while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and (curr_t < M):
+    while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+            (curr_t < M) and (len(patList) < Mpatient):
         if verbose:
             print('Day ' + str(curr_t) + ' starting...')
         # Scan if we've reached a clinical detection time
@@ -267,6 +269,15 @@ for sim in range(N_SIM):  # Main simulation loop
                 infectedPatGen_WES.append(-1)
             if clinDetect is False:
                 simDetect_clin.append(M)
+                infectedPats_clin.append(len(patList))
+                infectedPatGen_clin.append(-1)
+        if len(patList) >= Mpatient:  # Put default value for detection time
+            if WESDetect is False:
+                simDetect_WES.append(M * 2)
+                infectedPats_WES.append(len(patList))
+                infectedPatGen_WES.append(-1)
+            if clinDetect is False:
+                simDetect_clin.append(M * 2)
                 infectedPats_clin.append(len(patList))
                 infectedPatGen_clin.append(-1)
 
@@ -531,8 +542,9 @@ for betaSeg in beta_segmentVec:
         curr_t = 0  # initialize the start day of the outbreak
         # Continue until all patients have exited the simulation OR both detection times have been identified
         # OR until max time reached
-        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and (curr_t < M):
-            if len(patList)>1000:
+        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                (curr_t < M) and (len(patList) < Mpatient):
+            if len(patList) > 1000:
                 break
             if verbose:
                 print('Day ' + str(curr_t) + ' starting...')
@@ -595,6 +607,11 @@ for betaSeg in beta_segmentVec:
                     simDetect_WES.append(M)
                 if clinDetect is False:
                     simDetect_clin.append(M)
+            if len(patList) >= Mpatient:  # Put default value for detection time
+                if WESDetect is False:
+                    simDetect_WES.append(M * 2)
+                if clinDetect is False:
+                    simDetect_clin.append(M * 2)
 
     betaMedianList_WES.append(np.quantile(simDetect_WES, 0.5))
     betaMedianList_clin.append(np.quantile(simDetect_clin, 0.5))
@@ -716,7 +733,8 @@ for currxi in xiVec:
         curr_t = 0  # initialize the start day of the outbreak
         # Continue until all patients have exited the simulation OR both detection times have been identified
         # OR until max time reached
-        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and (curr_t < M):
+        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                (curr_t < M) and (len(patList) < Mpatient):
             if verbose:
                 print('Day ' + str(curr_t) + ' starting...')
             # Scan if we've reached a clinical detection time
@@ -778,6 +796,11 @@ for currxi in xiVec:
                     simDetect_WES.append(M)
                 if clinDetect is False:
                     simDetect_clin.append(M)
+            if len(patList) >= Mpatient:  # Put default value for detection time
+                if WESDetect is False:
+                    simDetect_WES.append(M * 2)
+                if clinDetect is False:
+                    simDetect_clin.append(M * 2)
 
     xiMedianList_WES.append(np.quantile(simDetect_WES, 0.5))
     xiMedianList_clin.append(np.quantile(simDetect_clin, 0.5))
@@ -914,7 +937,8 @@ for numsitesind in numSitesArr:
         curr_t = 0  # initialize the start day of the outbreak
         # Continue until all patients have exited the simulation OR both detection times have been identified
         # OR until max time reached
-        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and (curr_t < M):
+        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                (curr_t < M) and (len(patList) < Mpatient):
             if verbose:
                 print('Day ' + str(curr_t) + ' starting...')
             # Scan if we've reached a clinical detection time
@@ -976,6 +1000,11 @@ for numsitesind in numSitesArr:
                     simDetect_WES.append(M)
                 if clinDetect is False:
                     simDetect_clin.append(M)
+            if len(patList) >= Mpatient:  # Put default value for detection time
+                if WESDetect is False:
+                    simDetect_WES.append(M * 2)
+                if clinDetect is False:
+                    simDetect_clin.append(M * 2)
 
     numSitesMedianList.append(np.quantile(simDetect_WES, 0.5))
     res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
@@ -1010,6 +1039,223 @@ plt.ylim([0, 1.1*np.max(numSitesMedianList)])
 plt.legend()
 plt.tight_layout()
 plt.show()
+
+###################
+# Plot of H-V curves
+###################
+# Assume WES coverage increases from 5% to 0.95, in intervals of 0.05
+# Evaluate different healthcare coverage values (H): [0.1, 0.3, 0.5, 0.7, 0.9]
+
+np.random.seed(82)
+
+# Site population proportions affect the coverage as well
+# Form lists of corresponding v values under different sets of sites, largest to smallest
+WEScovProps = np.arange(0.05,1.0,0.05).tolist()
+# numSitesArr = np.arange(tempCumulPopProps.shape[0]).tolist()
+HCcovProps = np.arange(0.1,1.0,0.2).tolist()
+
+# sitePopProps_sort = tempCumulPopProps.tolist().copy()
+# sitePopProps_sort.sort(reverse=True)
+# sitePops_sort = np.round(np.array(sitePopList),decimals=0).tolist().copy()
+# sitePops_sort = [int(x) for x in sitePops_sort]
+# sitePops_sort.sort(reverse=True)
+# # Use these for the ascending v values
+# sitePropsCumulCov = [sum(sitePopProps_sort[:(i+1)])*v for i in range(len(sitePopProps_sort))]
+# # Generate list of lists of props
+# sitePopPropLists = [[x for x in sitePopProps_sort[:(i+1)]] for i in range(len(sitePopProps_sort))]
+
+N_SIM = 200
+
+numSitesMedianList_List, numSitesMedianList_lo_List, numSitesMedianList_hi_List = [], [], []
+clinMeds_List = []
+
+for currh in HCcovProps:
+    print('Evaluating using HC coverage level: ' + str(currh))
+    numSitesMedianList = []
+    numSitesMedianList_lo = []
+    numSitesMedianList_hi = []
+    for currv in WEScovProps:
+        print('Evaluating using WES coverage level: ' + str(currv))
+        # For this exercise, ASSUME non-/covered WES populations are equally likely to have HC
+        seg0_prop = (1 - currv)*(1-currh)  # propor. NO healthcare, NO wastewater coverage
+        seg1_prop = currv*(1-currh)  # propor. NO healthcare, YES wastewater coverage
+        seg2_prop = (1-currv)*currh  # propor. YES healthcare, NO wastewater coverage
+        seg3_prop = currv * currh  # propor. YES healthcare, YES wastewater coverage
+        segprop_vec = [seg0_prop, seg1_prop, seg2_prop, seg3_prop]
+
+        # Storage of detection times across simulations
+        simDetect_WES, simDetect_clin = [], []
+
+        # For printing output
+        verbose = False
+
+        for sim in range(N_SIM):  # Main simulation loop
+            if verbose:
+                print('Starting sim '+str(sim)+'...')
+            R_0 = np.random.uniform(1.7, 2.6)  # NON-integer mean reproduction number; unknown range;
+            #   For cholera, considered the number of SYMPTOMATIC patients created
+            k_0 = 4.5  # Dispersion parameter
+
+            # infectSitePop = int(np.random.choice(sitePops_sort[:(numsitesind+1)], size=1,
+            #                                      p=sitePopPropLists[numsitesind]/np.sum(sitePopPropLists[numsitesind]))[0])
+            infectSitePop = int(np.random.choice(sitePops_sort, size=1)[0])
+            # For python functions
+            nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0**2)/k_0)
+
+            # Index patient; choose initial segment purely randomly
+            pat0 = Patient(0, np.random.choice([0, 1, 2, 3], size=1, p=segprop_vec)[0],
+                           beta_segment, parent='Index')
+            patList = [pat0]
+
+            # Intialize list of clinical detection times
+            clinDetectTimes = [int(pat0.clinDiagTime)]
+
+            # Initialize first day of WES testing POST-infection of index case
+            WESTestTime = np.random.randint(0, lamb)
+
+            # Infect other patients; first, how many, according to (R_0, k_0)
+            numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
+            # Which segments are these patients a part of? Depends on segment spread
+            newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=pat0.segmentSpreadProbs)
+            newInfectSegments = newInfectSegments.tolist()
+            # Which times do these infections occur? Sample uniformly across shedding time
+            temp = np.random.choice(np.arange(len(pat0.shedLevelList)),
+                                              p = pat0.shedLevelList/np.sum(pat0.shedLevelList),
+                                              size = numOthersInfect)
+            newInfectTimes = [int(pat0.beginShedTime + x) for x in temp]
+
+            for newpatind in range(numOthersInfect):
+                if verbose:
+                    print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
+                          str(newInfectSegments[newpatind]))
+                patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind],
+                                       beta_segment, parent=pat0, verbose=verbose))
+                clinDetectTimes.append(int(patList[-1].clinDiagTime))
+
+            patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
+
+            # We now step through each time step until one of two things happens:
+            #   1) We have a clinical detection AND a WES detection, or
+            #   2) The outbreak has died out on its own before any detection; big M is used for non-detection
+
+            # Initialize a list of patients whose exit time has been exceeded; stop once the length of this list matches
+            #   the number of patients we've generated
+            patExitList = []
+            WESDetect, clinDetect = False, False  # Booleans for tracking if we've detected in each surveillance system
+            curr_t = 0  # initialize the start day of the outbreak
+            # Continue until all patients have exited the simulation OR both detection times have been identified
+            # OR until max time reached
+            while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                    (curr_t < M) and (len(patList) < Mpatient):
+                if verbose:
+                    print('Day ' + str(curr_t) + ' starting...')
+                # Scan if we've reached a clinical detection time
+                if (min(clinDetectTimes) == curr_t) and (clinDetect is False):
+                    simDetect_clin.append(curr_t)
+                    clinDetect = True
+                if verbose:
+                    print('Clinical detection scanned')
+                # Do WES measurement if on a scheduled WES day
+                if np.mod(curr_t, lamb) == WESTestTime and (WESDetect is False):
+                    WESresult, patGen = GetWESResult(patList, curr_t, infectSitePop)
+                    if WESresult is True:
+                        WESTAT = np.random.choice([1, 2, 3], size=1, p=[0.35, 0.50, 0.15])[0]  # TODO: TRY DIFF DIST
+                        simDetect_WES.append(curr_t + WESTAT)
+                        WESDetect = True
+                if verbose:
+                    print('WES detection scanned')
+                # Add new infections if we've reached the beginning of any patient's shedding time
+                for pat in patList:
+                    if (pat.beginShedTime == curr_t) and (pat not in patFinishedInfectingList):
+                        # Infect other patients; first, how many, according to (R_0, k_0)
+                        numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
+                        # Which segments are these patients a part of? Depends on segment spread
+                        newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=pat.segmentSpreadProbs)
+                        newInfectSegments = newInfectSegments.tolist()
+                        # Which times do these infections occur? Sample uniformly across shedding time
+                        temp = np.random.choice(np.arange(len(pat.shedLevelList)),
+                                                p=pat.shedLevelList / np.sum(pat.shedLevelList),
+                                                size=numOthersInfect)
+                        newInfectTimes = [int(pat.beginShedTime + x) for x in temp]
+                        # Add new infections
+                        for newpatind in range(numOthersInfect):
+                            if verbose:
+                                print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
+                                      str(newInfectSegments[newpatind]))
+                            patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind],
+                                                   beta_segment, parent=pat, verbose=verbose))
+                            clinDetectTimes.append(int(patList[-1].clinDiagTime))
+                        # Add current patient to finished list
+                        patFinishedInfectingList.append(pat)
+                if verbose:
+                    print('New infections added')
+                # Add patients to exit list if simexittime exceeded
+                for pat in patList:
+                    if (pat not in patExitList) and (pat.simexittime < curr_t):
+                        patExitList.append(pat)
+                        # Put default detection times if all patients have exited
+                        if len(patList) == len(patExitList):
+                            if WESDetect is False:
+                                simDetect_WES.append(M)
+                            if clinDetect is False:
+                                simDetect_clin.append(M)
+                if verbose:
+                    print('Exit patients compiled')
+                # Increment time step
+                curr_t += 1
+                if curr_t == M:  # Put default values for detection times
+                    if WESDetect is False:
+                        simDetect_WES.append(M)
+                    if clinDetect is False:
+                        simDetect_clin.append(M)
+                if len(patList) >= Mpatient:  # Put default value for detection time
+                    if WESDetect is False:
+                        simDetect_WES.append(M*2)
+                    if clinDetect is False:
+                        simDetect_clin.append(M*2)
+
+        numSitesMedianList.append(np.quantile(simDetect_WES, 0.5))
+        res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+                              method='percentile', n_resamples=N_SIM)
+        # Grab clinical detection time for illustration on plot
+        res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+                                  method='percentile', n_resamples=N_SIM)
+        lower_ci_clin, upper_ci_clin = res_clin.confidence_interval.low, res_clin.confidence_interval.high
+        lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
+        numSitesMedianList_lo.append(lower_ci_WES)
+        numSitesMedianList_hi.append(upper_ci_WES)
+    numSitesMedianList_List.append(numSitesMedianList)
+    numSitesMedianList_lo_List.append(numSitesMedianList_lo)
+    numSitesMedianList_hi_List.append(numSitesMedianList_hi)
+    clinMeds_List.append((lower_ci_clin, upper_ci_clin))
+
+# Plot
+for lst_ind, lst in enumerate(HCcovProps):
+    currMedList = numSitesMedianList_List[lst_ind]
+    currMedloList, currMedhiList = numSitesMedianList_lo_List[lst_ind], numSitesMedianList_hi_List[lst_ind]
+    (curr_lo_ci_clin, curr_hi_ci_clin) = clinMeds_List[lst_ind]
+    lo_err_WES = [currMedList[i] - currMedloList[i] for i in range(len(currMedList))]
+    hi_err_WES = [currMedhiList[i] - currMedList[i] for i in range(len(currMedList))]
+    asym_err_WES = [lo_err_WES, hi_err_WES]
+    plt.errorbar(x=WEScovProps, y=currMedList, yerr=asym_err_WES, fmt='o',
+                 color='darkblue', ecolor='cornflowerblue', elinewidth=2, capsize=8,
+                 capthick=2, label='95% CI on median WES detection time')
+    plt.errorbar(x=0.2, y=-1.1, yerr=[[0.1],[0.1]], fmt='x', color='white',
+                 ecolor='tomato', elinewidth=2, capsize=8, capthick=2,
+                 label='95% CI on median clinical detection time')  # Dummy for getting clinical median times in legend
+    plt.hlines(curr_lo_ci_clin, xmin=sitePropsCumulCov[0], xmax=sitePropsCumulCov[-1],
+               linestyles='dashed',color='tomato', alpha=0.2,)
+    plt.hlines(curr_hi_ci_clin, xmin=sitePropsCumulCov[0], xmax=sitePropsCumulCov[-1],
+               linestyles='dashed',color='tomato', alpha=0.2)
+plt.xlabel(r'Pop. proportion covered under WES', fontsize=12)
+plt.ylabel('Median detection time', fontsize=12)
+plt.title(r'Median detection time vs. WES coverage'+'\nHyderabad - Cholera',
+          fontsize=14)
+plt.ylim([0, 1.1*np.max(numSitesMedianList)])
+plt.legend()
+plt.tight_layout()
+plt.show()
+
 
 ###################
 # Plot of median WES detection times vs frequency
@@ -1096,7 +1342,8 @@ for currlamb in lambList:
         curr_t = 0  # initialize the start day of the outbreak
         # Continue until all patients have exited the simulation OR both detection times have been identified
         # OR until max time reached
-        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and (curr_t < M):
+        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                (curr_t < M) and (len(patList) < Mpatient):
             if verbose:
                 print('Day ' + str(curr_t) + ' starting...')
             # Scan if we've reached a clinical detection time
@@ -1158,6 +1405,11 @@ for currlamb in lambList:
                     simDetect_WES.append(M)
                 if clinDetect is False:
                     simDetect_clin.append(M)
+            if len(patList) >= Mpatient:  # Put default value for detection time
+                if WESDetect is False:
+                    simDetect_WES.append(M * 2)
+                if clinDetect is False:
+                    simDetect_clin.append(M * 2)
 
     lambMedianList.append(np.quantile(simDetect_WES, 0.5))
     res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
@@ -1275,7 +1527,8 @@ for curravgtravtime in avgtraveltimeList:
         curr_t = 0  # initialize the start day of the outbreak
         # Continue until all patients have exited the simulation OR both detection times have been identified
         # OR until max time reached
-        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and (curr_t < M):
+        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                (curr_t < M) and (len(patList) < Mpatient):
             if verbose:
                 print('Day ' + str(curr_t) + ' starting...')
             # Scan if we've reached a clinical detection time
@@ -1338,6 +1591,11 @@ for curravgtravtime in avgtraveltimeList:
                     simDetect_WES.append(M)
                 if clinDetect is False:
                     simDetect_clin.append(M)
+            if len(patList) >= Mpatient:  # Put default value for detection time
+                if WESDetect is False:
+                    simDetect_WES.append(M * 2)
+                if clinDetect is False:
+                    simDetect_clin.append(M * 2)
 
     travtimeMedianList.append(np.quantile(simDetect_WES, 0.5))
     res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
