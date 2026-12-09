@@ -2,10 +2,8 @@
 # 8-NOV-26
 
 import os
-import math
 import pandas as pd
 import pulp
-
 
 # def generate_sample_excel(file_path: str = "networkflowFiles/input_data.xlsx"):
 #     """
@@ -162,7 +160,6 @@ def load_inputs(file_path: str = "networkflowFiles/input_data_big.xlsx"):
         pathogenA_batch_size, pathogenA_batch_cost, pathogenB_batch_size, pathogenB_batch_cost, \
         pathogenC_batch_size, pathogenC_batch_cost
 
-
 # def print_inputs(input_dfs: dict):
 #     """
 #     Prints all input parameter sheets clearly to the console.
@@ -196,10 +193,8 @@ def load_inputs(file_path: str = "networkflowFiles/input_data_big.xlsx"):
 #
 #     print(f"✓ Ingestion Validation Passed: Demand ({total_demand}) <= Capacity ({total_capacity})")
 
-
-
 def solve_cost_optimization(file_path: str = "networkflowFiles/input_data_big.xlsx", verbose: bool = True,
-                            timeLimit: float = 500, relativeGap: float = 0.01):
+                            timeLimit: float = 500, relativeGap: float = 0.01, solverEngine: str = 'HiGHS'):
     """
     Constructs and solves the sample routing and lab optimization model.
     """
@@ -344,11 +339,19 @@ def solve_cost_optimization(file_path: str = "networkflowFiles/input_data_big.xl
     #                             options=cbc_options
     # )
     # log_file = "highs_solver.log"
-    solver = pulp.HiGHS(msg=verbose,
-                        timeLimit=timeLimit,
-                        gapRel=relativeGap,
-                        #logPath=log_file,
-    )
+    if solverEngine == 'HiGHS':
+        solver = pulp.HiGHS(msg=verbose,
+                            timeLimit=timeLimit,
+                            gapRel=relativeGap,
+                            #logPath=log_file,
+        )
+    elif solverEngine == 'GUROBI':
+        solver = pulp.GUROBI(msg=verbose,
+                            timeLimit=timeLimit,
+                            gapRel=relativeGap,
+                            # logPath=log_file,
+        )
+
     print("\n Solving the optimization model: ")
     print(model)
     print("\n")
@@ -492,7 +495,7 @@ def export_to_excel(soln_cost_df: pd.DataFrame,
 
 soln_cost_df, routes_df, routes_summary_df, new_resource_df, new_lab_df, \
     lab_pathgoen_equipped_df = solve_cost_optimization("networkflowFiles/input_data_big.xlsx", verbose=True,
-                            timeLimit=50, relativeGap=0.05)
+                            timeLimit=50, relativeGap=0.01, solverEngine='GUROBI')
 
 export_to_excel(soln_cost_df, routes_df, routes_summary_df, new_resource_df, new_lab_df, lab_pathgoen_equipped_df,
                 output_path="networkflowFiles/opt_output.xlsx")

@@ -14,24 +14,17 @@ sigma = 1 / 5.2
 
 def F(x, t, R0=1.6):
     """
-    Time derivative of the state vector.
-
-        * x is the state vector (array_like)
-        * t is time (scalar)
-        * R0 is the effective transmission rate, defaulting to a constant
-
+    time derivative of the state vector.
+    x: state vector, t: time, R0: effec transmit rate
     """
     s, e, i = x
-
     # New exposure of susceptibles
     beta = R0(t) * gamma if callable(R0) else R0 * gamma
     ne = beta * s * i
-
     # Time derivatives
     ds = - ne
     de = ne - sigma * e
     di = sigma * e - gamma * i
-
     return ds, de, di
 
 i_0 = 1e-7
@@ -41,13 +34,10 @@ s_0 = 1 - i_0 - e_0
 x_0 = s_0, e_0, i_0
 def solve_path(R0, t_vec, x_init=x_0):
     """
-    Solve for i(t) and c(t) via numerical integration,
-    given the time path for R0.
-
+    solve for i(t) and c(t) via numerical integration, given R0 time path.
     """
     G = lambda x, t: F(x, t, R0)
     s_path, e_path, i_path = odeint(G, x_init, t_vec).transpose()
-
     c_path = 1 - s_path - e_path       # cumulative cases
     return i_path, c_path
 
@@ -86,6 +76,6 @@ plot_paths(c_paths, labels, ylabel='Fraction of the population',
 
 
 
-# Example of using count data to infer the transmission rate
+# TODO: Example of using count data to infer the transmission rate
 
 
