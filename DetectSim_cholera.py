@@ -10,24 +10,39 @@
 #       This might have to do with our choice of the South Africa distribution
 
 import numpy as np
+import random
 import matplotlib.pyplot as plt
 from scipy.stats import gaussian_kde
 import scipy.stats as sps
+import pandas as pd
+
+# First establish distribution for WES catchment sizes
+minCatchment = 500
+df_IndiaSTP = pd.read_csv('India_Operational_STPs.csv')
+IndiaSTPcatchments = np.array(df_IndiaSTP[df_IndiaSTP['STP Catchment Size (population / area)'].between(minCatchment, 10**9)]['STP Catchment Size (population / area)'])
+paretoParams = sps.pareto.fit(IndiaSTPcatchments, method='MLE')  # shape, location, scale
+STPcatchmentsInt = [int(x) for x in IndiaSTPcatchments]
+
+# OPTIONAL: Plot catchment distribution and examine Pareto fit
+# count, bins, _ = plt.hist(IndiaSTPcatchments, 500, density=True, label='data')
+# fitdensity = sps.pareto.pdf(bins,paretoParams[0],paretoParams[1],paretoParams[2])
+# plt.plot(bins, fitdensity, linewidth=2, color='g', label='fit')
+# plt.xlim([-100,5*10**5])
+# plt.legend()
+# plt.show()
+
+
 
 # SIMULATION SETTINGS DICTIONARY
-simDict = {'N_SIM': 5000,  # Number of simulation replications
+simDict = {'N_SIM': 500,  # Number of simulation replications
            'MdetectTime': 180,  # Default 'big' value for when detection time doesn't occur; currently 6 mos./180 days
            'MpatientCount': 5000  # Default 'big' value for number of infections before stopping a replication
-          }
+}
 
 np.random.seed(44)
+random.seed = 45
 
 # CITY-BASED INPUTS
-sitePopProps = np.random.beta(3, 4, size=30)
-sitePopProps = sitePopProps/np.sum(sitePopProps)
-cityPop = 10440000
-sitePopList = [int(x*cityPop) for x in sitePopProps]  # list of covered populations for each WES site
-# TODO: Biswajit, please fill out with real STP values here
 
 cityDict = {'prop_HC': 0.53,  # Healthcare coverage proportion
             'prop_WES': 0.9,  # WES coverage of population
@@ -35,19 +50,126 @@ cityDict = {'prop_HC': 0.53,  # Healthcare coverage proportion
             'withinSegIntensity': 0.2,  # Within-segment infection intensity
             'WESfreq': 14,  # WES testing period; every WESfreq^th day a test occurs at every wastewater site
             'cityPop': 10440000,  # City population
-            'WESsitePops': sitePopList,  # List of populations using each WES site
+            'WESsitePops': STPcatchmentsInt,  # List of potential population sizes using each WES site
+            'useParetodist': True,  # Should a Pareto distribution be used for the infected site population? Ow WESsitePops is used
+            'paretoParams': paretoParams
 }
 
-
-
-
 # PATHOGEN INPUTS
+# For setting distributions:
+#       0: Fixed
+#       1: Uniform
+#       2: Other
+# For setting distribution parameters
+#       Fixed:   [fixed value]
+#       Uniform: [lower, upper]
+#       Other:   [possibleValueList, possibleValueProbs]
+
 pathDict = {
     'clinPresProb': 0.5,  # Clinical presentation probability, i.e., chance of wanting to go to clinic when ill
     'k_decay': -0.014,  # Decay-rate constant within the wastewater system
-    'labTest_expA': -3.7,  # Constant for exponential detection-probability function
-    'labTest_expB': 1.93,  # Constant for exponential detection-probability function
+    'labTestFuncType': 0,  # 0: exponential, 1: linear
+    'labTestParams': [-3.7, 1.93],  # List of parameters for testing of a concentration
+    'beginShedDist': 1,  # Shedding onset distribution type
+    'beginShedParams': [1, 10],  # Parameters for shedding onset distribution
+    'numShedDaysDist': 1,  # Distribution for number of shedding days
+    'numShedDaysParams':  [10, 14],  # Parameters for number of shedding days
+    'shedLevelDist': 0,  # Distribution for shedding level on each shedding day
+    'shedLevelParams': [10**8],  # Parameters for shedding-level distribution
+    'beginSympDist': 1,  # Shedding onset distribution type
+    'beginSympParams': [1, 5],  # Parameters for shedding onset distribution
+    'clinPresDist': 1,  # Shedding onset distribution type
+    'clinPresParams': [1, 7],  # Parameters for shedding onset distribution
+    'clinTATDist': 2,  # Clinical lab TAT distribution type
+    'clinTATParams': [[1, 2, 3], [0.35, 0.50, 0.15]]  # Parameters for clinical lab TAT
 }
+
+
+def GetBeginShedTime(infectedTime, pathDict):
+    """Returns the shedding onset day per the parameters of pathDict"""
+    bShedVal = 0
+    if pathDict['beginShedDist'] == 0:  # Use a fixed shedding onset time
+        bShedVal = pathDict['beginShedParams'][0]
+    elif pathDict['beginShedDist'] == 1:  # Use a uniform [a, b] shedding onset time
+        bShedVal = np.random.randint(pathDict['beginShedParams'][0], pathDict['beginShedParams'][1] + 1)
+    elif pathDict['beginShedDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        bShedVal = int(np.random.choice(pathDict['beginShedParams'][0], p=pathDict['beginShedParams'][1], size=1)[0])
+    return infectedTime + bShedVal
+
+
+def GetShedLevelList(pathDict):
+    """Returns a list of shed levels per the parameters of pathDict"""
+    # First determine how many shed days we will have
+    if pathDict['numShedDaysDist'] == 0:  # Use a fixed shedding onset time
+        numShedDays = pathDict['numShedDaysParams'][0]
+    elif pathDict['numShedDaysDist'] == 1:  # Use a uniform [a, b] shedding onset time
+        numShedDays = np.random.randint(pathDict['numShedDaysParams'][0], pathDict['numShedDaysParams'][1] + 1)
+    elif pathDict['numShedDaysDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        numShedDays = int(np.random.choice(pathDict['numShedDaysParams'][0], p=pathDict['numShedDaysParams'][1], size=1)[0])
+
+    # Next determine the shedding level on each shedding day
+    if pathDict['shedLevelDist'] == 0:  # Use a fixed shedding level each day
+        shedLevelList = numShedDays*[pathDict['shedLevelParams'][0]]
+    elif pathDict['shedLevelDist'] == 1:  # Use a uniform [a, b] shedding distribution on each day
+        shedLevelList = []
+        for i in range(numShedDays):
+            shedLevelList.append(np.random.randint(pathDict['shedLevelParams'][0], pathDict['shedLevelParams'][1] + 1))
+    elif pathDict['shedLevelDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        shedLevelList = []
+        for i in range(numShedDays):
+            shedLevelList.append(int(np.random.choice(pathDict['shedLevelParams'][0], p=pathDict['shedLevelParams'][1],
+                                                      size=1)[0]))
+    return shedLevelList
+
+
+def GetBeginSymptomTime(infectedTime, pathDict):
+    """Returns the symptom onset day per the parameters of pathDict"""
+    bSympVal = 0
+    if pathDict['beginSympDist'] == 0:  # Use a fixed shedding onset time
+        bSympVal = pathDict['beginSympParams'][0]
+    elif pathDict['beginSympDist'] == 1:  # Use a uniform [a, b] shedding onset time
+        bSympVal = np.random.randint(pathDict['beginSympParams'][0], pathDict['beginSympParams'][1] + 1)
+    elif pathDict['beginSympDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        bSympVal = int(np.random.choice(pathDict['beginSympParams'][0], p=pathDict['beginSympParams'][1], size=1)[0])
+    return infectedTime + bSympVal
+
+
+def GetClinPresTime(sym_b_time, pathDict):
+    """Returns the clinical presentation day per the parameters of pathDict"""
+    clinPresVal = 0
+    if pathDict['clinPresDist'] == 0:  # Use a fixed shedding onset time
+        clinPresVal = pathDict['clinPresParams'][0]
+    elif pathDict['clinPresDist'] == 1:  # Use a uniform [a, b] shedding onset time
+        clinPresVal = np.random.randint(pathDict['clinPresParams'][0], pathDict['clinPresParams'][1] + 1)
+    elif pathDict['clinPresDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        clinPresVal = int(np.random.choice(pathDict['clinPresParams'][0], p=pathDict['clinPresParams'][1], size=1)[0])
+    return sym_b_time + clinPresVal
+
+
+def GetClinLabResult(concentration, pathDict):
+    """Returns a clinical lab result per the uncertainty type (exponential/linear) and the sample concentration"""
+    if pathDict['labTestFuncType'] == 0:  # uncertainty is exponential in the concentration
+        labResult = np.random.binomial(n=1, p=concentratProbExp(concentration, pathDict))
+    if pathDict['labTestFuncType'] == 1:  # uncertainty is linear in the concentration
+        labResult = np.random.binomial(n=1, p=concentratProbLin(concentration, pathDict))
+    return labResult
+
+
+def GetClinTAT(pathDict):
+    """Returns the clinical TAT per the parameters of pathDict"""
+    if pathDict['clinTATDist'] == 0:  # Use a fixed TAT
+        clinTAT = pathDict['clinTATParams'][0]
+    elif pathDict['clinTATDist'] == 1:  # Use a uniform [a, b] TAT
+        clinTAT = np.random.randint(pathDict['clinTATParams'][0], pathDict['clinTATParams'][1] + 1)
+    elif pathDict['clinTATDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        clinTAT = int(np.random.choice(pathDict['clinTATParams'][0], p=pathDict['clinTATParams'][1], size=1)[0])
+    return clinTAT
 
 
 def GetSegPropList(cityDict):
@@ -71,9 +193,54 @@ def GetSegSpreadProbList(segment, cityDict):
     return retList
 
 
+def GetSampleSiteCatchments(cityDict, useRandSeed=False, rseed=10):
+    """Returns list of site catchments under the given cityDict"""
+    if useRandSeed == True:  # If we need to set the random seed
+        random.seed = rseed
+        np.random.seed = rseed + 1
+    targetPop = int(cityDict['cityPop'] * cityDict['prop_WES'])  # Catchments must add up to this target level
+    retList = []
+    if cityDict['useParetodist'] == False:
+        # Sample from catchment list until sum exceeds target coverage level, then subtract from last added value
+        catchlist = cityDict['WESsitePops']
+        random.shuffle(catchlist)
+        while np.sum(retList) < targetPop:
+            retList.append(catchlist.pop())
+    else:
+        # Sample from Pareto distribution
+        b, loc, scale = cityDict['paretoParams']
+        while np.sum(retList) < targetPop:
+            retList.append(int(sps.pareto.rvs(b, loc, scale, size=1)[0]))
+    # Subtract from last-added site to reach target population
+    diff = np.sum(retList) - targetPop
+    if retList[-1] - diff >= minCatchment:  # Need to maintain our minimum catchment size
+        retList[-1] = int(retList[-1] - diff)
+    else:
+        _ = retList.pop()  # Just remove this element
+    return retList
+
+
 def concentratProbExp(C, pathDict):
-    "a and b are pathogen-specific constants, while C is the concentration, usually in copies/mL "
-    return 1/(1+np.exp(-1*(pathDict['labTest_expA'] + pathDict['labTest_expB']*np.log10(C))))
+    """
+    Exponential detection probability function.
+    a and b are pathogen-specific constants, while C is the concentration, usually in copies/mL
+    """
+    return 1/(1+np.exp(-1*(pathDict['labTestParams'][0] + pathDict['labTestParams'][1]*np.log10(C))))
+
+
+def concentratProbLin(C, pathDict):
+    """
+    Linear detection probability function.
+    C is the concentration, usually in copies/mL
+    pathDict['labTestParams'] should be [LOD, MaxDetectLevel, LODprob]
+    """
+    if C >= pathDict['labTestParams'][1]:  # C exceeds maximal level
+        retVal = 1
+    elif C < pathDict['labTestParams'][0]:  # C is below LOD
+        retVal = 0
+    else:
+        retVal = pathDict['labTestParams'][2] + (1 - pathDict['labTestParams'][2]) * (C - pathDict['labTestParams'][0]) / (pathDict['labTestParams'][1] - pathDict['labTestParams'][0])
+    return retVal
 
 
 def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_clin,
@@ -216,7 +383,7 @@ def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_cli
     distMax2 = max(max(infectedPats_WES), max(infectedPats_clin))
     binstouse2 = np.arange(distMax2)
     counts2, bins2, patches2 = plt.hist([infectedPats_WES, infectedPats_clin], bins=binstouse2,
-                                        density=True, alpha=alval, color=['blue', 'red'],
+                                        density=False, alpha=alval, color=['blue', 'red'],
                                         label=['Infections before WES detection', 'Infections before clinical detection'])
     plt.legend()
     # Add density lines
@@ -266,8 +433,6 @@ def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_cli
 class Patient:
     """Cholera"""
     def __init__(self, infectedTime, segment, pathDict, cityDict, simDict, parent='NA', verbose=False):
-        # if verbose:
-        #     print('Adding patient')
         self.segment = int(segment)  # Assigned segment
         self.parent = parent  # 'Index' or other patient object
         if self.parent == 'Index':
@@ -276,24 +441,31 @@ class Patient:
             self.gen = self.parent.gen + 1
         else:
             self.gen = 'NA'
+        if verbose:
+            print('GetSegSpreadProbList ')
         self.segmentSpreadProbs = GetSegSpreadProbList(segment, cityDict)  # Probs of spreading to other segments
         self.infectedTime = infectedTime  # Time of initial infection
-        self.beginShedTime = infectedTime + np.random.randint(1, 10 + 1)  # high value is exclusive; # TODO: REMIND TO TRY DIFFERENT DISTRIBUTION HERE
-        num_shed_days = np.random.randint(7, 14 + 1)  # Number of shedding/infectious days # TODO: REMIND TO TRY DIFFERENT DISTRIBUTION HERE
-        tempShedLevelList = [10**8]*num_shed_days
-        for day in range(num_shed_days):  # give 10^7 or 10^9 with equal probability # TODO: TRY OTHER THINGS HERE?
-            tempShedLevelList[day] = np.random.choice([10**7, 10**8, 10**9], size=1, p=[1/3, 1/3, 1/3])[0]
-        self.shedLevelList = tempShedLevelList  # Shedding level each day of shedding window # TODO: REMIND TO TRY DIFFERENT DISTRIBUTION HERE, USING KNOWN SHEDDING LEVEL RANGE
-        self.sym_b_time = infectedTime + np.random.randint(1, 5 + 1) # Symptom onset day # TODO: REMIND TO TRY DIFFERENT DISTRIBUTION HERE
+        if verbose:
+            print('GetBeginShedTime')
+        self.beginShedTime = GetBeginShedTime(infectedTime, pathDict)
+        if verbose:
+            print('GetShedLevelList')
+        self.shedLevelList = GetShedLevelList(pathDict)
+        if verbose:
+            print('GetBeginSymptomTime')
+        self.sym_b_time = GetBeginSymptomTime(infectedTime, pathDict)
         if segment in [2, 3]:  # Patient has healthcare coverage; find clinical diagnosis time
             clinPresVal = np.random.binomial(n=1, p=pathDict['clinPresProb'])
             if clinPresVal == 1:  # Patient shows up to clinic
-                self.clinPresTime = self.sym_b_time + np.random.randint(1, 7)  # Days after symptom onset when goes to clinic  # TODO: REMIND TO TRY DIFF DIST HERE
+                if verbose:
+                    print('GetClinPresTime')
+                self.clinPresTime = GetClinPresTime(self.sym_b_time, pathDict)
                 clinPresShedAmt = self.shedLevelList[self.clinPresTime - self.sym_b_time]  # Assume this concentration is in sample to be tested
-                diagnosisVal = np.random.binomial(n=1, p=concentratProbExp(clinPresShedAmt, pathDict))
-                if diagnosisVal == 1:  # Cholera detected in clinic; add in lab turnaround time
-                    clinTAT = np.random.choice([1, 2, 3], size=1, p=[0.35, 0.50, 0.15])[0]  # TODO: TRY DIFF DIST
-                    self.clinDiagTime = self.clinPresTime + clinTAT
+                if verbose:
+                    print('GetClinLabResult')
+                diagnosisVal = GetClinLabResult(clinPresShedAmt, pathDict)
+                if diagnosisVal == 1:  # Pathogen detected in clinic; add in lab turnaround time
+                    self.clinDiagTime = self.clinPresTime + GetClinTAT(pathDict)
                 else:   # Cholera NOT detected by lab at clinic
                     self.clinDiagTime = simDict['MdetectTime']
             else:  # No presentation
@@ -302,9 +474,10 @@ class Patient:
         else:   # No healthcare access
             self.clinPresTime = simDict['MdetectTime']
             self.clinDiagTime = simDict['MdetectTime']
-        temp = [self.beginShedTime+num_shed_days, self.sym_b_time, self.clinPresTime, self.clinDiagTime]
+        temp = [self.beginShedTime+len(self.shedLevelList), self.sym_b_time, self.clinPresTime, self.clinDiagTime]
         temp2 = [x for x in temp if x != simDict['MdetectTime']]
         self.simexittime = int(np.max(temp2))
+
 
 def GetWESResult(patList, t, sitePop, pathDict, avgsitetraveltime=0.25):
     # Returns WES testing result on day t from set of patients shedding at SAME site on t
@@ -352,10 +525,8 @@ for sim in range(simDict['N_SIM']):  # Main simulation loop
     #   For cholera, considered the number of SYMPTOMATIC patients created
     k_0 = 4.5  # Dispersion parameter
 
+    sitePopList = GetSampleSiteCatchments(cityDict)
     infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList/np.sum(sitePopList))[0])
-
-    # For python functions
-    nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0**2)/k_0)
 
     segprop_vec = GetSegPropList(cityDict)
     # Index patient; choose initial segment purely randomly
@@ -370,6 +541,7 @@ for sim in range(simDict['N_SIM']):  # Main simulation loop
     WESTestTime = np.random.randint(0, cityDict['WESfreq'])
 
     # Infect other patients; first, how many, according to (R_0, k_0)
+    nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0 ** 2) / k_0)  # in python form
     numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
     # Which segments are these patients a part of? Depends on segment spread
     newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=pat0.segmentSpreadProbs)
@@ -385,7 +557,7 @@ for sim in range(simDict['N_SIM']):  # Main simulation loop
         #     print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
         #           str(newInfectSegments[newpatind]))
         patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict, cityDict, simDict,
-                               parent=pat0, verbose=verbose))
+                               parent=pat0))
         clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
     patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -443,7 +615,7 @@ for sim in range(simDict['N_SIM']):  # Main simulation loop
                     #     print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                     #           str(newInfectSegments[newpatind]))
                     patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                           cityDict, simDict, parent=pat, verbose=verbose))
+                                           cityDict, simDict, parent=pat))
                     clinDetectTimes.append(int(patList[-1].clinDiagTime))
                 # Add current patient to finished list
                 patFinishedInfectingList.append(pat)
@@ -488,7 +660,6 @@ for sim in range(simDict['N_SIM']):  # Main simulation loop
                 infectedPatGen_clin.append(-1)
 
 
-
 medianDiff = printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_clin,
                         infectedPatGen_WES, infectedPatGen_clin, simDict, qToKeep=0.8)
 
@@ -496,14 +667,13 @@ medianDiff = printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infecte
 ###################
 # Plot of median detection times vs beta intensity
 ###################
-import scipy.stats as stats
-
 np.random.seed(433)
+random.seed = 434
 beta_segmentVec = np.arange(0.0, 0.8, 0.05)
 betaMedianList_WES, betaMedianList_clin = [], []
 betaMedianList_WES_lo, betaMedianList_clin_lo = [], []
 betaMedianList_WES_hi, betaMedianList_clin_hi = [], []
-simDict['N_SIM'] = 2000  # Less, for time reasons
+simDict['N_SIM'] = 400  # Less, for time reasons
 
 for betaSeg in beta_segmentVec:
     print('Segment intensity: ' + str(betaSeg))
@@ -522,6 +692,7 @@ for betaSeg in beta_segmentVec:
         #   For cholera, considered the number of SYMPTOMATIC patients created
         k_0 = 4.5  # Dispersion parameter
 
+        sitePopList = GetSampleSiteCatchments(cityDict)
         infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList/np.sum(sitePopList))[0])
 
         # For python functions
@@ -555,7 +726,7 @@ for betaSeg in beta_segmentVec:
                 print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
                       str(newInfectSegments[newpatind]))
             patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                   cityDict, simDict, parent=pat0, verbose=verbose))
+                                   cityDict, simDict, parent=pat0))
             clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
         patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -611,7 +782,7 @@ for betaSeg in beta_segmentVec:
                             print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                                   str(newInfectSegments[newpatind]))
                         patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                               cityDict, simDict, parent=pat, verbose=verbose))
+                                               cityDict, simDict, parent=pat))
                         clinDetectTimes.append(int(patList[-1].clinDiagTime))
                     # Add current patient to finished list
                     patFinishedInfectingList.append(pat)
@@ -641,12 +812,14 @@ for betaSeg in beta_segmentVec:
                     simDetect_WES.append(simDict['MdetectTime'] * 2)
                 if clinDetect is False:
                     simDetect_clin.append(simDict['MdetectTime'] * 2)
-
-    betaMedianList_WES.append(np.quantile(simDetect_WES, 0.5))
-    betaMedianList_clin.append(np.quantile(simDetect_clin, 0.5))
-    res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+    # Do median analysis on non-default values
+    statsList_WES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
+    statsList_clin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
+    betaMedianList_WES.append(np.quantile(statsList_WES, 0.5))
+    betaMedianList_clin.append(np.quantile(statsList_clin, 0.5))
+    res_WES = sps.bootstrap((statsList_WES,), np.median, confidence_level=0.95,
                           method='percentile', n_resamples=2000)
-    res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+    res_clin = sps.bootstrap((statsList_clin,), np.median, confidence_level=0.95,
                               method='percentile', n_resamples=2000)
 
     lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
@@ -676,7 +849,7 @@ plt.xlabel(r'Segment-infection intensity, $\beta$', fontsize=12)
 plt.ylabel('Median detection time', fontsize=12)
 plt.title(r'Median detection time vs. $\beta$'+'\nHyderabad - Cholera',
           fontsize=14)
-plt.ylim([0, 1.1*np.max((betaMedianList_WES, betaMedianList_clin))])
+plt.ylim([0, 1.1*np.max((betaMedianList_WES_hi, betaMedianList_clin_hi))])
 plt.tight_layout()
 plt.show()
 
@@ -684,12 +857,13 @@ plt.show()
 # Plot of median detection times vs unknown pop segment xi
 ###################
 np.random.seed(41)
+random.seed = 42
 
 xiVec = np.arange(0.0, 1-cityDict['prop_WES'], 0.01)
 xiMedianList_WES, xiMedianList_clin = [], []
 xiMedianList_WES_lo, xiMedianList_clin_lo = [], []
 xiMedianList_WES_hi, xiMedianList_clin_hi = [], []
-simDict['N_SIM'] = 2000
+simDict['N_SIM'] = 200
 cityDict['withinSegIntensity'] = 0.2  # Revert
 
 for currxi in xiVec:
@@ -711,6 +885,7 @@ for currxi in xiVec:
         #   For cholera, considered the number of SYMPTOMATIC patients created
         k_0 = 4.5  # Dispersion parameter
 
+        sitePopList = GetSampleSiteCatchments(cityDict)
         infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList/np.sum(sitePopList))[0])
 
         # For python functions
@@ -743,7 +918,7 @@ for currxi in xiVec:
                 print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
                       str(newInfectSegments[newpatind]))
             patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                   cityDict, simDict, parent=pat0, verbose=verbose))
+                                   cityDict, simDict, parent=pat0))
             clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
         patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -797,7 +972,7 @@ for currxi in xiVec:
                             print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                                   str(newInfectSegments[newpatind]))
                         patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                               cityDict, simDict, parent=pat, verbose=verbose))
+                                               cityDict, simDict, parent=pat))
                         clinDetectTimes.append(int(patList[-1].clinDiagTime))
                     # Add current patient to finished list
                     patFinishedInfectingList.append(pat)
@@ -827,12 +1002,14 @@ for currxi in xiVec:
                     simDetect_WES.append(simDict['MdetectTime'] * 2)
                 if clinDetect is False:
                     simDetect_clin.append(simDict['MdetectTime'] * 2)
-
-    xiMedianList_WES.append(np.quantile(simDetect_WES, 0.5))
-    xiMedianList_clin.append(np.quantile(simDetect_clin, 0.5))
-    res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+    # Do median analysis on non-default values
+    statsList_WES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
+    statsList_clin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
+    xiMedianList_WES.append(np.quantile(statsList_WES, 0.5))
+    xiMedianList_clin.append(np.quantile(statsList_clin, 0.5))
+    res_WES = sps.bootstrap((statsList_WES,), np.median, confidence_level=0.95,
                           method='percentile', n_resamples=2000)
-    res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+    res_clin = sps.bootstrap((statsList_clin,), np.median, confidence_level=0.95,
                               method='percentile', n_resamples=2000)
 
     lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
@@ -846,9 +1023,9 @@ for currxi in xiVec:
 # plt.plot(beta_segmentVec, betaMedianList_WES, color='blue', linewidth=3)
 # plt.plot(beta_segmentVec, betaMedianList_clin, color='red', linewidth=3)
 lo_err_WES = [xiMedianList_WES[i] - xiMedianList_WES_lo[i] for i in range(len(xiMedianList_WES))]
-hi_err_WES = [xiMedianList_WES_hi[i] - xiMedianList_WES[i]  for i in range(len(xiMedianList_WES))]
+hi_err_WES = [xiMedianList_WES_hi[i] - xiMedianList_WES[i] for i in range(len(xiMedianList_WES))]
 lo_err_clin = [xiMedianList_clin[i] - xiMedianList_clin_lo[i] for i in range(len(xiMedianList_clin))]
-hi_err_clin = [xiMedianList_clin_hi[i] - xiMedianList_clin[i]  for i in range(len(xiMedianList_clin))]
+hi_err_clin = [xiMedianList_clin_hi[i] - xiMedianList_clin[i] for i in range(len(xiMedianList_clin))]
 asym_err_WES, asym_err_clin = [lo_err_WES, hi_err_WES], [lo_err_clin, hi_err_clin]
 # mid_WES = [(betaMedianList_WES_hi[i]+betaMedianList_WES_lo[i])/2 for i in range(len(hi_err_WES))]
 # mid_clin = [(betaMedianList_clin_hi[i]+betaMedianList_clin_lo[i])/2 for i in range(len(hi_err_clin))]
@@ -862,40 +1039,42 @@ plt.xlabel(r'Pop. proportion with HC but no WES access, $\xi$', fontsize=12)
 plt.ylabel('Median detection time', fontsize=12)
 plt.title(r'Median detection time vs. $\xi$'+'\nHyderabad - Cholera',
           fontsize=14)
-plt.ylim([0, 1.1*np.max((betaMedianList_WES, betaMedianList_clin))])
+plt.ylim([0, 1.1*np.max((xiMedianList_WES_hi, xiMedianList_clin_hi))])
 plt.tight_layout()
 plt.show()
 
+cityDict['prop_HCnoWES'] = 0.0  # Revert
 ###################
 # Plot of median WES detection times vs number of sites
 ###################
-cityDict['prop_HCnoWES'] = 0.0  # Revert
-
 np.random.seed(88)
+random.seed = 89
 
 # Site population proportions affect the coverage as well
+
 # Form lists of corresponding WES coverage values under different sets of sites, largest to smallest
-numSitesArr = np.arange(len(sitePopProps)).tolist()
-sitePopProps_sort = sitePopProps.tolist().copy()
-sitePopProps_sort.sort(reverse=True)
-sitePops_sort = np.round(np.array(sitePopList),decimals=0).tolist().copy()
-sitePops_sort = [int(x) for x in sitePops_sort]
-sitePops_sort.sort(reverse=True)
-# Use these for the ascending WES coverage values
-sitePropsCumulCov = [sum(sitePopProps_sort[:(i+1)])*cityDict['prop_WES'] for i in range(len(sitePopProps_sort))]
-# Generate list of lists of props
-sitePopPropLists = [[x for x in sitePopProps_sort[:(i+1)]] for i in range(len(sitePopProps_sort))]
+# numSitesArr = np.arange(len(sitePopProps)).tolist()
+# sitePopProps_sort = sitePopProps.tolist().copy()
+# sitePopProps_sort.sort(reverse=True)
+# sitePops_sort = np.round(np.array(sitePopList),decimals=0).tolist().copy()
+# sitePops_sort = [int(x) for x in sitePops_sort]
+# sitePops_sort.sort(reverse=True)
+# # Use these for the ascending WES coverage values
+# sitePropsCumulCov = [sum(sitePopProps_sort[:(i+1)])*cityDict['prop_WES'] for i in range(len(sitePopProps_sort))]
+# # Generate list of lists of props
+# sitePopPropLists = [[x for x in sitePopProps_sort[:(i+1)]] for i in range(len(sitePopProps_sort))]
+
+WEScovProps = np.arange(0.04, 1.0, 0.04).tolist()
 
 numSitesMedianList = []
 numSitesMedianList_lo = []
 numSitesMedianList_hi = []
-simDict['N_SIM'] = 2000
+simDict['N_SIM'] = 400
 
-for numsitesind in numSitesArr:
-    print('Evaluating using variable number of sites: ' + str(numsitesind+1))
+for currCov in WEScovProps:
+    print('Evaluating using variable WES coverage, v: ' + str(currCov))
     # Update coverage
-    currv = sitePropsCumulCov[numsitesind]
-    cityDict['prop_WES'] = currv
+    cityDict['prop_WES'] = currCov
     # For this exercise, ASSUME non-/covered WES populations are equally likely to have HC
     segprop_vec = GetSegPropList(cityDict)
 
@@ -912,8 +1091,8 @@ for numsitesind in numSitesArr:
         #   For cholera, considered the number of SYMPTOMATIC patients created
         k_0 = 4.5  # Dispersion parameter
 
-        infectSitePop = int(np.random.choice(sitePops_sort[:(numsitesind+1)], size=1,
-                                             p=sitePopPropLists[numsitesind]/np.sum(sitePopPropLists[numsitesind]))[0])
+        sitePopList = GetSampleSiteCatchments(cityDict)
+        infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList / np.sum(sitePopList))[0])
 
         # For python functions
         nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0**2)/k_0)
@@ -945,7 +1124,7 @@ for numsitesind in numSitesArr:
                 print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
                       str(newInfectSegments[newpatind]))
             patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                   cityDict, simDict, parent=pat0, verbose=verbose))
+                                   cityDict, simDict, parent=pat0))
             clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
         patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -999,7 +1178,7 @@ for numsitesind in numSitesArr:
                             print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                                   str(newInfectSegments[newpatind]))
                         patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                               cityDict, simDict, parent=pat, verbose=verbose))
+                                               cityDict, simDict, parent=pat))
                         clinDetectTimes.append(int(patList[-1].clinDiagTime))
                     # Add current patient to finished list
                     patFinishedInfectingList.append(pat)
@@ -1029,12 +1208,14 @@ for numsitesind in numSitesArr:
                     simDetect_WES.append(simDict['MdetectTime'] * 2)
                 if clinDetect is False:
                     simDetect_clin.append(simDict['MdetectTime'] * 2)
-
-    numSitesMedianList.append(np.quantile(simDetect_WES, 0.5))
-    res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+    # Do median analysis on non-default values
+    statsList_WES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
+    statsList_clin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
+    numSitesMedianList.append(np.quantile(statsList_WES, 0.5))
+    res_WES = sps.bootstrap((statsList_WES,), np.median, confidence_level=0.95,
                           method='percentile', n_resamples=2000)
     # Grab clinical detection time for illustration on plot
-    res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+    res_clin = sps.bootstrap((statsList_clin,), np.median, confidence_level=0.95,
                               method='percentile', n_resamples=2000)
     lower_ci_clin, upper_ci_clin = res_clin.confidence_interval.low, res_clin.confidence_interval.high
     lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
@@ -1045,21 +1226,21 @@ for numsitesind in numSitesArr:
 lo_err_WES = [numSitesMedianList[i] - numSitesMedianList_lo[i] for i in range(len(numSitesMedianList))]
 hi_err_WES = [numSitesMedianList_hi[i] - numSitesMedianList[i]  for i in range(len(numSitesMedianList))]
 asym_err_WES = [lo_err_WES, hi_err_WES]
-plt.errorbar(x=sitePropsCumulCov, y=numSitesMedianList, yerr=asym_err_WES, fmt='o',
+plt.errorbar(x=WEScovProps, y=numSitesMedianList, yerr=asym_err_WES, fmt='o',
              color='darkblue', ecolor='cornflowerblue', elinewidth=2, capsize=8,
              capthick=2, label='95% CI on median WES detection time')
 plt.errorbar(x=0.2, y=-1.1, yerr=[[0.1],[0.1]], fmt='x', color='white',
              ecolor='tomato', elinewidth=2, capsize=8,
              capthick=2, label='95% CI on median clinical detection time')
-plt.hlines(lower_ci_clin, xmin=sitePropsCumulCov[0], xmax=sitePropsCumulCov[-1],
+plt.hlines(lower_ci_clin, xmin=WEScovProps[0], xmax=WEScovProps[-1],
            linestyles='dashed',color='tomato', alpha=0.5,)
-plt.hlines(upper_ci_clin, xmin=sitePropsCumulCov[0], xmax=sitePropsCumulCov[-1],
+plt.hlines(upper_ci_clin, xmin=WEScovProps[0], xmax=WEScovProps[-1],
            linestyles='dashed',color='tomato', alpha=0.5)
 plt.xlabel(r'Pop. proportion covered under WES', fontsize=12)
 plt.ylabel('Median detection time', fontsize=12)
 plt.title(r'Median detection time vs. WES coverage'+'\nHyderabad - Cholera',
           fontsize=14)
-plt.ylim([0, 1.1*np.max(numSitesMedianList)])
+plt.ylim([0, 1.1*np.max(numSitesMedianList_hi)])
 plt.legend()
 plt.tight_layout()
 plt.show()
@@ -1119,9 +1300,9 @@ for currh in HCcovProps:
             #   For cholera, considered the number of SYMPTOMATIC patients created
             k_0 = 4.5  # Dispersion parameter
 
-            # infectSitePop = int(np.random.choice(sitePops_sort[:(numsitesind+1)], size=1,
-            #                                      p=sitePopPropLists[numsitesind]/np.sum(sitePopPropLists[numsitesind]))[0])
-            infectSitePop = int(np.random.choice(sitePops_sort, size=1)[0])
+            sitePopList = GetSampleSiteCatchments(cityDict)
+            infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList / np.sum(sitePopList))[0])
+
             # For python functions
             nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0**2)/k_0)
 
@@ -1152,7 +1333,7 @@ for currh in HCcovProps:
                     print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
                           str(newInfectSegments[newpatind]))
                 patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                       cityDict, simDict, parent=pat0, verbose=verbose))
+                                       cityDict, simDict, parent=pat0))
                 clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
             patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -1206,7 +1387,7 @@ for currh in HCcovProps:
                                 print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                                       str(newInfectSegments[newpatind]))
                             patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                                   cityDict, simDict, parent=pat, verbose=verbose))
+                                                   cityDict, simDict, parent=pat))
                             clinDetectTimes.append(int(patList[-1].clinDiagTime))
                         # Add current patient to finished list
                         patFinishedInfectingList.append(pat)
@@ -1236,12 +1417,14 @@ for currh in HCcovProps:
                         simDetect_WES.append(simDict['MdetectTime']*2)
                     if clinDetect is False:
                         simDetect_clin.append(simDict['MdetectTime']*2)
-
-        numSitesMedianList.append(np.quantile(simDetect_WES, 0.5))
-        res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+        # Do median analysis on non-default values
+        statsList_WES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
+        statsList_clin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
+        numSitesMedianList.append(np.quantile(statsList_WES, 0.5))
+        res_WES = sps.bootstrap((statsList_WES,), np.median, confidence_level=0.95,
                               method='percentile', n_resamples=simDict['N_SIM'])
         # Grab clinical detection time for illustration on plot
-        res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+        res_clin = sps.bootstrap((statsList_clin,), np.median, confidence_level=0.95,
                                   method='percentile', n_resamples=simDict['N_SIM'])
         lower_ci_clin, upper_ci_clin = res_clin.confidence_interval.low, res_clin.confidence_interval.high
         lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
@@ -1266,9 +1449,9 @@ for lst_ind, lst in enumerate(HCcovProps):
     plt.errorbar(x=0.2, y=-1.1, yerr=[[0.1],[0.1]], fmt='x', color='white',
                  ecolor='tomato', elinewidth=2, capsize=8, capthick=2,
                  label='95% CI on median clinical detection time')  # Dummy for getting clinical median times in legend
-    plt.hlines(curr_lo_ci_clin, xmin=sitePropsCumulCov[0], xmax=sitePropsCumulCov[-1],
+    plt.hlines(curr_lo_ci_clin, xmin=WEScovProps[0], xmax=WEScovProps[-1],
                linestyles='dashed',color='tomato', alpha=0.2,)
-    plt.hlines(curr_hi_ci_clin, xmin=sitePropsCumulCov[0], xmax=sitePropsCumulCov[-1],
+    plt.hlines(curr_hi_ci_clin, xmin=WEScovProps[0], xmax=WEScovProps[-1],
                linestyles='dashed',color='tomato', alpha=0.2)
 plt.xlabel(r'Pop. proportion covered under WES', fontsize=12)
 plt.ylabel('Median detection time', fontsize=12)
@@ -1279,15 +1462,13 @@ plt.legend()
 plt.tight_layout()
 plt.show()
 
-
-###################
-# Plot of median WES detection times vs frequency
-###################
 cityDict['prop_WES'] = 0.9  # Revert
 cityDict['prop_HCnoWES'] = 0.0  # Revert
 cityDict['prop_HC'] = 0.53  # Revert
-segprop_vec = GetSegPropList(cityDict)
-
+segprop_vec = GetSegPropList(cityDict)  # Revert
+###################
+# Plot of median WES detection times vs frequency
+###################
 np.random.seed(95)
 
 # Place frequency list here
@@ -1314,8 +1495,8 @@ for currlamb in lambList:
         #   For cholera, considered the number of SYMPTOMATIC patients created
         k_0 = 4.5  # Dispersion parameter
 
-        infectSitePop = int(np.random.choice(sitePops_sort[:(numsitesind+1)], size=1,
-                                             p=sitePopPropLists[numsitesind]/np.sum(sitePopPropLists[numsitesind]))[0])
+        sitePopList = GetSampleSiteCatchments(cityDict)
+        infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList / np.sum(sitePopList))[0])
 
         # For python functions
         nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0**2)/k_0)
@@ -1347,7 +1528,7 @@ for currlamb in lambList:
                 print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
                       str(newInfectSegments[newpatind]))
             patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                   cityDict, simDict, parent=pat0, verbose=verbose))
+                                   cityDict, simDict, parent=pat0))
             clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
         patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -1401,7 +1582,7 @@ for currlamb in lambList:
                             print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                                   str(newInfectSegments[newpatind]))
                         patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                               cityDict, simDict, parent=pat, verbose=verbose))
+                                               cityDict, simDict, parent=pat))
                         clinDetectTimes.append(int(patList[-1].clinDiagTime))
                     # Add current patient to finished list
                     patFinishedInfectingList.append(pat)
@@ -1431,16 +1612,17 @@ for currlamb in lambList:
                     simDetect_WES.append(simDict['MdetectTime'] * 2)
                 if clinDetect is False:
                     simDetect_clin.append(simDict['MdetectTime'] * 2)
-
-    lambMedianList.append(np.quantile(simDetect_WES, 0.5))
-    res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+    # Do median analysis on non-default values
+    statsList_WES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
+    statsList_clin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
+    lambMedianList.append(np.quantile(statsList_WES, 0.5))
+    res_WES = sps.bootstrap((statsList_WES,), np.median, confidence_level=0.95,
                           method='percentile', n_resamples=2000)
-
     lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
     lambMedianList_lo.append(lower_ci_WES)
     lambMedianList_hi.append(upper_ci_WES)
     # Grab clinical detection time for illustration on plot
-    res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+    res_clin = sps.bootstrap((statsList_clin,), np.median, confidence_level=0.95,
                                method='percentile', n_resamples=2000)
     lower_ci_clin, upper_ci_clin = res_clin.confidence_interval.low, res_clin.confidence_interval.high
 
@@ -1499,8 +1681,8 @@ for curravgtravtime in avgtraveltimeList:
         #   For cholera, considered the number of SYMPTOMATIC patients created
         k_0 = 4.5  # Dispersion parameter
 
-        infectSitePop = int(np.random.choice(sitePops_sort[:(numsitesind+1)], size=1,
-                                             p=sitePopPropLists[numsitesind]/np.sum(sitePopPropLists[numsitesind]))[0])
+        sitePopList = GetSampleSiteCatchments(cityDict)
+        infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList / np.sum(sitePopList))[0])
 
         # For python functions
         nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0**2)/k_0)
@@ -1532,7 +1714,7 @@ for curravgtravtime in avgtraveltimeList:
                 print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
                       str(newInfectSegments[newpatind]))
             patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                   cityDict, simDict, parent=pat0, verbose=verbose))
+                                   cityDict, simDict, parent=pat0))
             clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
         patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
@@ -1587,7 +1769,7 @@ for curravgtravtime in avgtraveltimeList:
                             print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
                                   str(newInfectSegments[newpatind]))
                         patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                               cityDict, simDict, parent=pat, verbose=verbose))
+                                               cityDict, simDict, parent=pat))
                         clinDetectTimes.append(int(patList[-1].clinDiagTime))
                     # Add current patient to finished list
                     patFinishedInfectingList.append(pat)
@@ -1617,15 +1799,17 @@ for curravgtravtime in avgtraveltimeList:
                     simDetect_WES.append(simDict['MdetectTime'] * 2)
                 if clinDetect is False:
                     simDetect_clin.append(simDict['MdetectTime'] * 2)
-
-    travtimeMedianList.append(np.quantile(simDetect_WES, 0.5))
-    res_WES = stats.bootstrap((simDetect_WES,), np.median, confidence_level=0.95,
+    # Do median analysis on non-default values
+    statsList_WES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
+    statsList_clin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
+    travtimeMedianList.append(np.quantile(statsList_WES, 0.5))
+    res_WES = sps.bootstrap((statsList_WES,), np.median, confidence_level=0.95,
                           method='percentile', n_resamples=2000)
     lower_ci_WES, upper_ci_WES = res_WES.confidence_interval.low, res_WES.confidence_interval.high
     travtimeMedianList_lo.append(lower_ci_WES)
     travtimeMedianList_hi.append(upper_ci_WES)
     # Grab clinical detection time for illustration on plot
-    res_clin = stats.bootstrap((simDetect_clin,), np.median, confidence_level=0.95,
+    res_clin = sps.bootstrap((statsList_clin,), np.median, confidence_level=0.95,
                                method='percentile', n_resamples=2000)
     lower_ci_clin, upper_ci_clin = res_clin.confidence_interval.low, res_clin.confidence_interval.high
 
