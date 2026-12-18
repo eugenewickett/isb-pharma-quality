@@ -34,9 +34,10 @@ STPcatchmentsInt = [int(x) for x in IndiaSTPcatchments]
 
 
 # SIMULATION SETTINGS DICTIONARY
-simDict = {'N_SIM': 500,  # Number of simulation replications
-           'MdetectTime': 180,  # Default 'big' value for when detection time doesn't occur; currently 6 mos./180 days
-           'MpatientCount': 5000  # Default 'big' value for number of infections before stopping a replication
+simDict = {
+    'N_SIM': 2000,  # Number of simulation replications
+    'MdetectTime': 150,  # Default 'big' value for when detection time doesn't occur; currently 6 mos./180 days
+    'MpatientCount': 3000  # Default 'big' value for number of infections before stopping a replication
 }
 
 np.random.seed(44)
@@ -44,15 +45,19 @@ random.seed = 45
 
 # CITY-BASED INPUTS
 
-cityDict = {'prop_HC': 0.53,  # Healthcare coverage proportion
-            'prop_WES': 0.9,  # WES coverage of population
-            'prop_HCnoWES': 0.00,  # Pop'n proportion with HC coverage but no wastewater coverage
-            'withinSegIntensity': 0.2,  # Within-segment infection intensity
-            'WESfreq': 14,  # WES testing period; every WESfreq^th day a test occurs at every wastewater site
-            'cityPop': 10440000,  # City population
-            'WESsitePops': STPcatchmentsInt,  # List of potential population sizes using each WES site
-            'useParetodist': True,  # Should a Pareto distribution be used for the infected site population? Ow WESsitePops is used
-            'paretoParams': paretoParams
+cityDict = {
+    'cityName': '',  # City name for plots
+    'prop_HC': 0.53,  # Healthcare coverage proportion
+    'prop_WES': 0.9,  # WES coverage of population
+    'prop_HCnoWES': 0.00,  # Pop'n proportion with HC coverage but no wastewater coverage
+    'withinSegIntensity': 0.2,  # Within-segment infection intensity
+    'WESfreq': 14,  # WES testing period; every WESfreq^th day a test occurs at every wastewater site
+    'cityPop': 10440000,  # City population
+    'WESsitePops': STPcatchmentsInt,  # List of potential population sizes using each WES site
+    'useParetodist': True,  # Should a Pareto distribution be used for the infected site population? Ow WESsitePops is used
+    'paretoParams': paretoParams,
+    'WESTATDist': 2,  # Clinical lab TAT distribution type
+    'WESTATParams': [[1, 2, 3], [0.35, 0.50, 0.15]]  # Parameters for clinical lab TAT
 }
 
 # PATHOGEN INPUTS
@@ -66,10 +71,17 @@ cityDict = {'prop_HC': 0.53,  # Healthcare coverage proportion
 #       Other:   [possibleValueList, possibleValueProbs]
 
 pathDict = {
+    'pathName': 'Cholera',  # Pathogen name
+    'numClinCasesForDetection': 2,  # Number of confirmed clinical cases needed before action taken
+    'prop_vax': 0.91,  # Vaccination proportion
     'clinPresProb': 0.5,  # Clinical presentation probability, i.e., chance of wanting to go to clinic when ill
     'k_decay': -0.014,  # Decay-rate constant within the wastewater system
     'labTestFuncType': 0,  # 0: exponential, 1: linear
     'labTestParams': [-3.7, 1.93],  # List of parameters for testing of a concentration
+    'R0Dist': 1,  # R0 distribution type
+    'R0Params': [5.7, 7.6],  # Parameters for R0
+    'k0Dist': 0,  # k0 distribution type
+    'k0Params': [4.5],  # Parameters for k0
     'beginShedDist': 1,  # Shedding onset distribution type
     'beginShedParams': [1, 10],  # Parameters for shedding onset distribution
     'numShedDaysDist': 1,  # Distribution for number of shedding days
@@ -83,6 +95,26 @@ pathDict = {
     'clinTATDist': 2,  # Clinical lab TAT distribution type
     'clinTATParams': [[1, 2, 3], [0.35, 0.50, 0.15]]  # Parameters for clinical lab TAT
 }
+
+
+def GetR0(pathDict):
+    """Returns the shedding onset day per the parameters of pathDict"""
+    currR0 = 0
+    if pathDict['R0Dist'] == 0:  # Use a fixed value
+        currR0 = pathDict['R0Params'][0]
+    elif pathDict['R0Dist'] == 1:  # Use a uniform value from [a, b]
+        currR0 = np.random.uniform(pathDict['R0Params'][0], pathDict['R0Params'][1])
+    return currR0
+
+
+def Getk0(pathDict):
+    """Returns the shedding onset day per the parameters of pathDict"""
+    currk0 = 0
+    if pathDict['k0Dist'] == 0:  # Use a fixed value
+        currk0 = pathDict['k0Params'][0]
+    elif pathDict['k0Dist'] == 1:  # Use a uniform value from [a, b]
+        currk0 = np.random.uniform(pathDict['k0Params'][0], pathDict['k0Params'][1])
+    return currk0
 
 
 def GetBeginShedTime(infectedTime, pathDict):
@@ -148,7 +180,7 @@ def GetClinPresTime(sym_b_time, pathDict):
     elif pathDict['clinPresDist'] == 2:  # Use any other distribution
         # Parameter list must be [range, probs]
         clinPresVal = int(np.random.choice(pathDict['clinPresParams'][0], p=pathDict['clinPresParams'][1], size=1)[0])
-    return sym_b_time + clinPresVal
+    return int(sym_b_time + clinPresVal)
 
 
 def GetClinLabResult(concentration, pathDict):
@@ -170,6 +202,18 @@ def GetClinTAT(pathDict):
         # Parameter list must be [range, probs]
         clinTAT = int(np.random.choice(pathDict['clinTATParams'][0], p=pathDict['clinTATParams'][1], size=1)[0])
     return clinTAT
+
+
+def GetWESTAT(cityDict):
+    """Returns the lab TAT per the parameters of cityDict"""
+    if cityDict['WESTATDist'] == 0:  # Use a fixed value
+        WESTAT = cityDict['WESTATParams'][0]
+    elif cityDict['WESTATDist'] == 1:  # Use a uniform value from [a, b]
+        WESTAT = np.random.randint(cityDict['WESTATParams'][0], cityDict['WESTATParams'][1] + 1)
+    elif cityDict['WESTATDist'] == 2:  # Use any other distribution
+        # Parameter list must be [range, probs]
+        WESTAT = int(np.random.choice(cityDict['WESTATParams'][0], p=cityDict['WESTATParams'][1], size=1)[0])
+    return WESTAT
 
 
 def GetSegPropList(cityDict):
@@ -244,9 +288,11 @@ def concentratProbLin(C, pathDict):
 
 
 def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_clin,
-               infectedPatGen_WES, infectedPatGen_clin, simDict, qToKeep=0.9):
-    # Print distributions of detection times
+               infectedPatGen_WES, infectedPatGen_clin, simDict, qToKeep=0.95):
     # qToKeep: quantile for display on charts
+    ##########
+    # Print distributions of detection times
+    ##########
     # Grab sub-M values into temp arrays
     tempWES = [x for x in simDetect_WES if x < simDict['MdetectTime']]
     tempclin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
@@ -284,12 +330,18 @@ def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_cli
     plt.plot(x_rangeclin, kdeclin(x_rangeclin), color='pink', linewidth=4, label="Clin density")
     plt.xlabel('Time until outbreak detection (days)', fontsize=12)
     plt.ylabel('Frequency', fontsize=12)
-    plt.title('Detection times under WES and clinical surveillance\nHyderabad - Cholera',
-              fontsize=14)
+    if not cityDict['cityName'] == '':
+        plt.title('Detection times under WES and clinical surveillance\n' + cityDict['cityName'] + ' - '
+                  + pathDict['pathName'], fontsize=14)
+    else:
+        plt.title('Detection times under WES and clinical surveillance\n'
+                  + pathDict['pathName'], fontsize=14)
     plt.tight_layout()
     plt.show()
 
+    ##########
     # Histogram of WES less clinical detection times
+    ##########
     tempWESclindiff = [simDetect_clin[i] - simDetect_WES[i] for i in range(len(simDetect_clin))
                        if (simDetect_clin[i] < simDict['MdetectTime'] and simDetect_WES[i] < simDict['MdetectTime'])]
     numyesWESnoClin = len([i for i in range(len(simDetect_clin)) if (simDetect_clin[i] == simDict['MdetectTime']
@@ -330,12 +382,18 @@ def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_cli
     plt.plot(x_range, kde(x_range), color='gray', linewidth=4, label="Difference density")
     plt.xlabel('Clinical less WES detection time (days)', fontsize=12)
     plt.ylabel('Frequency', fontsize=12)
-    plt.title('Difference in WES and clinical surveillance detection\nHyderabad - Cholera',
-              fontsize=14)
+    if not cityDict['cityName'] == '':
+        plt.title('Difference in WES and clinical surveillance detection\n' + cityDict['cityName'] + ' - '
+                  + pathDict['pathName'], fontsize=14)
+    else:
+        plt.title('Difference in WES and clinical surveillance detection\n'
+                  + pathDict['pathName'], fontsize=14)
     plt.tight_layout()
     plt.show()
 
+    ##########
     # Histogram of min(WES,clinical) vs clinical alone
+    ##########
     # tempWES = [x for x in simDetect_WES if x < simDict['MdetectTime']],
     # tempclin = [x for x in simDetect_clin if x < simDict['MdetectTime']]
     simDetect_Min = [min(simDetect_WES[i], simDetect_clin[i]) for i in range(len(simDetect_WES))]
@@ -374,39 +432,58 @@ def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_cli
     plt.plot(x_rangeclin, kdeclin(x_rangeclin), color='pink', linewidth=4, label="Clin density")
     plt.xlabel('Time until outbreak detection (days)', fontsize=12)
     plt.ylabel('Frequency', fontsize=12)
-    plt.title('Detection times under WES/clinical vs. only clinical\nHyderabad - Cholera',
-              fontsize=14)
+    if not cityDict['cityName'] == '':
+        plt.title('Detection times under WES/clinical vs. only clinical\n' + cityDict['cityName'] + ' - '
+                  + pathDict['pathName'], fontsize=14)
+    else:
+        plt.title('Detection times under WES/clinical vs. only clinical\n'
+                  + pathDict['pathName'], fontsize=14)
     plt.tight_layout()
     plt.show()
 
+    ##########
     # Plot histograms of number infected before detection under each surveillance
-    distMax2 = max(max(infectedPats_WES), max(infectedPats_clin))
-    binstouse2 = np.arange(distMax2)
-    counts2, bins2, patches2 = plt.hist([infectedPats_WES, infectedPats_clin], bins=binstouse2,
-                                        density=False, alpha=alval, color=['blue', 'red'],
-                                        label=['Infections before WES detection', 'Infections before clinical detection'])
+    ##########
+    temp_infectedPats_WES = [x for x in infectedPats_WES if x > 0 and x < simDict['MpatientCount']]
+    temp_infectedPats_clin = [x for x in infectedPats_clin if x > 0 and x < simDict['MpatientCount']]
+    distMax2 = min(max(max(temp_infectedPats_WES), max(temp_infectedPats_clin)), 2000)
+    binstouse2 = np.arange(distMax2, step = max(1, int(distMax2/50)))
+    counts2, bins2, patches2 = plt.hist([temp_infectedPats_WES, temp_infectedPats_clin], bins=binstouse2,
+                                density=True, alpha=alval, color=['blue', 'red'], align='left',
+                                label=['Infections before WES detection', 'Infections before clinical detection'])
     plt.legend()
     # Add density lines
-    max_x_range = max(np.quantile(infectedPats_WES, qToKeep), np.quantile(infectedPats_clin, qToKeep))
-    kdeWES = gaussian_kde(infectedPats_WES)
-    x_rangeWES = np.linspace(1, np.quantile(infectedPats_WES, qToKeep), 1000)
-    plt.plot(x_rangeWES, kdeWES(x_rangeWES), color='skyblue', linewidth=4, label="WES density")
-    kdeclin = gaussian_kde(infectedPats_clin)
-    x_rangeclin = np.linspace(1, np.quantile(infectedPats_clin, qToKeep), 1000)
-    plt.plot(x_rangeclin, kdeclin(x_rangeclin), color='pink', linewidth=4, label="Clin density")
+    # max_x_range = max(np.quantile(temp_infectedPats_WES, qToKeep), np.quantile(temp_infectedPats_clin, qToKeep))
+    # kdeWES = gaussian_kde(temp_infectedPats_WES)
+    # x_rangeWES = np.linspace(1, np.quantile(temp_infectedPats_WES, qToKeep), 1000)
+    # plt.plot(x_rangeWES, kdeWES(x_rangeWES), color='skyblue', linewidth=4, label="WES density")
+    # kdeclin = gaussian_kde(temp_infectedPats_clin)
+    # x_rangeclin = np.linspace(1, np.quantile(temp_infectedPats_clin, qToKeep), 1000)
+    # plt.plot(x_rangeclin, kdeclin(x_rangeclin), color='pink', linewidth=4, label="Clin density")
     plt.xlabel('Infections before detection', fontsize=12)
     plt.ylabel('Frequency', fontsize=12)
     plt.title('Total infections before WES and clinical detection\nHyderabad - Cholera',
               fontsize=14)
-    plt.xlim([1,np.quantile(infectedPats_WES, qToKeep)])
+    if not cityDict['cityName'] == '':
+        plt.title('Total infections before WES and clinical detection\n' + cityDict['cityName'] + ' - '
+                  + pathDict['pathName'], fontsize=14)
+    else:
+        plt.title('Total infections before WES and clinical detection\n'
+                  + pathDict['pathName'], fontsize=14)
+    plt.xlim([-1, np.quantile(temp_infectedPats_WES, qToKeep)])
+    plt.ylim([0, np.max(counts2) * 1.2])
     plt.tight_layout()
     plt.show()
 
+    ##########
     # Plot histograms of generation detected under each surveillance
-    distMax3 = max(max(infectedPatGen_WES), max(infectedPatGen_clin))
+    ##########
+    temp_infPatGen_WES = [x for x in infectedPatGen_WES if x > 0]
+    temp_infPatGen_clin = [x for x in infectedPatGen_clin if x > 0]
+    distMax3 = max(max(temp_infPatGen_WES), max(temp_infPatGen_clin))
     binstouse3 = np.arange(distMax3)
-    counts3, bins3, patches3 = plt.hist([infectedPatGen_WES, infectedPatGen_clin], bins=binstouse3,
-                                        density=True, alpha=alval, color=['blue', 'red'],
+    counts3, bins3, patches3 = plt.hist([temp_infPatGen_WES, temp_infPatGen_clin], bins=binstouse3,
+                                        density=True, alpha=alval, color=['blue', 'red'], align='left',
                                         label=['Branching generation for WES detection',
                                                'Branching generation for clinical detection'])
     plt.legend()
@@ -420,9 +497,14 @@ def printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_cli
     # plt.plot(x_rangeclin, kdeclin(x_rangeclin), color='pink', linewidth=4, label="Clin density")
     plt.xlabel('Branching generation detected', fontsize=12)
     plt.ylabel('Frequency', fontsize=12)
-    plt.title('Branching generation under WES and clinical detection\nHyderabad - Cholera',
-              fontsize=14)
-    plt.xlim([1, max(binstouse3)])
+    if not cityDict['cityName'] == '':
+        plt.title('Branching generation under WES and clinical detection\n' + cityDict['cityName'] + ' - '
+                  + pathDict['pathName'], fontsize=14)
+    else:
+        plt.title('Branching generation under WES and clinical detection\n'
+                  + pathDict['pathName'], fontsize=14)
+    plt.xlim([0, max(binstouse3)])
+    plt.ylim([0, np.max(counts3)*1.2])
     plt.tight_layout()
     plt.show()
 
@@ -439,8 +521,8 @@ class Patient:
             self.gen = 1
         elif isinstance(self.parent.gen, int):
             self.gen = self.parent.gen + 1
-        else:
-            self.gen = 'NA'
+        elif self.parent == 'NA':
+            self.gen = 0
         if verbose:
             print('GetSegSpreadProbList ')
         self.segmentSpreadProbs = GetSegSpreadProbList(segment, cityDict)  # Probs of spreading to other segments
@@ -457,23 +539,21 @@ class Patient:
         if segment in [2, 3]:  # Patient has healthcare coverage; find clinical diagnosis time
             clinPresVal = np.random.binomial(n=1, p=pathDict['clinPresProb'])
             if clinPresVal == 1:  # Patient shows up to clinic
-                if verbose:
-                    print('GetClinPresTime')
                 self.clinPresTime = GetClinPresTime(self.sym_b_time, pathDict)
                 clinPresShedAmt = self.shedLevelList[self.clinPresTime - self.sym_b_time]  # Assume this concentration is in sample to be tested
                 if verbose:
                     print('GetClinLabResult')
                 diagnosisVal = GetClinLabResult(clinPresShedAmt, pathDict)
                 if diagnosisVal == 1:  # Pathogen detected in clinic; add in lab turnaround time
-                    self.clinDiagTime = self.clinPresTime + GetClinTAT(pathDict)
+                    self.clinDiagTime = int(self.clinPresTime + GetClinTAT(pathDict))
                 else:   # Cholera NOT detected by lab at clinic
-                    self.clinDiagTime = simDict['MdetectTime']
+                    self.clinDiagTime = int(simDict['MdetectTime'])
             else:  # No presentation
-                self.clinPresTime = simDict['MdetectTime']
-                self.clinDiagTime = simDict['MdetectTime']
+                self.clinPresTime = int(simDict['MdetectTime'])
+                self.clinDiagTime = int(simDict['MdetectTime'])
         else:   # No healthcare access
-            self.clinPresTime = simDict['MdetectTime']
-            self.clinDiagTime = simDict['MdetectTime']
+            self.clinPresTime = int(simDict['MdetectTime'])
+            self.clinDiagTime = int(simDict['MdetectTime'])
         temp = [self.beginShedTime+len(self.shedLevelList), self.sym_b_time, self.clinPresTime, self.clinDiagTime]
         temp2 = [x for x in temp if x != simDict['MdetectTime']]
         self.simexittime = int(np.max(temp2))
@@ -489,7 +569,7 @@ def GetWESResult(patList, t, sitePop, pathDict, avgsitetraveltime=0.25):
         # Check if patient in WES zone sheds on this day
         if (pat.beginShedTime <= t) and (pat.beginShedTime + len(pat.shedLevelList) - 1 >= t) and \
                 pat.segment in [1, 3]:
-            shedtotal += (pat.shedLevelList[curr_t - pat.beginShedTime])
+            shedtotal += (pat.shedLevelList[t - pat.beginShedTime])
             numPatsAtSite += 1
             patGensAtSite.append(pat.gen)
     flowtotal = 100*sitePop  # TODO: Biswajit, verify this aligns with Burnor et al. approach; if sitePop is large then CLT applies, which I'm using here
@@ -500,8 +580,11 @@ def GetWESResult(patList, t, sitePop, pathDict, avgsitetraveltime=0.25):
     concentration_t_decay = float(concentration_t * np.exp(pathDict['k_decay'] * avgsitetraveltime))
     # Assume wastewater is well dispersed by the time it reaches the sampling location
     # Sample then has equivalent concentration as decayed concentration
-    detectProb = concentratProbExp(concentration_t_decay, pathDict)
-    if np.random.binomial(n=1, p=detectProb) == 1:
+    if concentration_t_decay > 0:
+        labResult = GetClinLabResult(concentration_t_decay, pathDict)
+    else:
+        labResult = 0
+    if labResult == 1:
         WESresult = True
         detectGen = float(np.average(patGensAtSite))
     else:
@@ -509,159 +592,163 @@ def GetWESResult(patList, t, sitePop, pathDict, avgsitetraveltime=0.25):
 
     return WESresult, detectGen
 
-# Storage of detection times across simulations
-simDetect_WES, simDetect_clin = [], []
-# Storage of infection generation detected and number of infections at detection
-infectedPats_WES, infectedPats_clin = [], []
-infectedPatGen_WES, infectedPatGen_clin = [], []
 
-# For printing output
-verbose = True
+def RunSim(simDict, cityDict, pathDict, verbose=True):
+    # Storage of detection times across simulations
+    simDetect_WES, simDetect_clin = [], []
+    # Storage of infection generation detected and number of infections at detection
+    infectedPats_WES, infectedPats_clin = [], []
+    infectedPatGen_WES, infectedPatGen_clin = [], []
 
-for sim in range(simDict['N_SIM']):  # Main simulation loop
-    if verbose:
-        print('Starting sim '+str(sim)+'...')
-    R_0 = np.random.uniform(1.7, 2.6)  # NON-integer mean reproduction number; unknown range;
-    #   For cholera, considered the number of SYMPTOMATIC patients created
-    k_0 = 4.5  # Dispersion parameter
+    for sim in range(simDict['N_SIM']):  # Main simulation loop
+        if verbose:
+            print('Starting sim ' + str(sim) + '...')
+        R0curr = GetR0(pathDict)
+        #   For cholera, considered the number of SYMPTOMATIC patients created
+        k0curr = Getk0(pathDict)  # Dispersion parameter
 
-    sitePopList = GetSampleSiteCatchments(cityDict)
-    infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList/np.sum(sitePopList))[0])
+        sitePopList = GetSampleSiteCatchments(cityDict)
+        infectSitePop = int(np.random.choice(sitePopList, size=1, p=sitePopList / np.sum(sitePopList))[0])
+        segprop_vec = GetSegPropList(cityDict)
 
-    segprop_vec = GetSegPropList(cityDict)
-    # Index patient; choose initial segment purely randomly
-    pat0 = Patient(0, np.random.choice([0, 1, 2, 3], size=1, p=segprop_vec)[0], pathDict,
-                   cityDict, simDict, parent='Index')
-    patList = [pat0]
+        # Index patient; choose initial segment purely randomly
+        patList = []
+        patList.append(Patient(0, np.random.choice([0, 1, 2, 3], size=1, p=segprop_vec)[0], pathDict,
+                       cityDict, simDict, parent='Index'))
+        # Intialize list of clinical detection times
+        clinDetectTimes = [int(patList[0].clinDiagTime)]
 
-    # Intialize list of clinical detection times
-    clinDetectTimes = [int(pat0.clinDiagTime)]
+        # Initialize first day of WES testing POST-infection of index case
+        WESTestTime = np.random.randint(0, cityDict['WESfreq'])
 
-    # Initialize first day of WES testing POST-infection of index case
-    WESTestTime = np.random.randint(0, cityDict['WESfreq'])
+        # Infect other patients; first, how many, according to (R0curr, k0curr)
+        nbinom_n, nbinom_p = k0curr, R0curr / (R0curr + (R0curr ** 2) / k0curr)  # python form
+        numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
+        numOthersInfect = numOthersInfect - sps.binom.rvs(n=numOthersInfect, p=pathDict['prop_vax'])  # screen out vaxed patients
+        # Which segments are these patients a part of? Depends on segment spread
+        newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=patList[0].segmentSpreadProbs)
+        newInfectSegments = newInfectSegments.tolist()
+        # Which times do these infections occur? Sample uniformly across shedding time
+        temp = np.random.choice(np.arange(len(patList[0].shedLevelList)),
+                                p=patList[0].shedLevelList / np.sum(patList[0].shedLevelList),
+                                size=numOthersInfect)
+        newInfectTimes = [int(patList[0].beginShedTime + x) for x in temp]
 
-    # Infect other patients; first, how many, according to (R_0, k_0)
-    nbinom_n, nbinom_p = k_0, R_0 / (R_0 + (R_0 ** 2) / k_0)  # in python form
-    numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
-    # Which segments are these patients a part of? Depends on segment spread
-    newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=pat0.segmentSpreadProbs)
-    newInfectSegments = newInfectSegments.tolist()
-    # Which times do these infections occur? Sample uniformly across shedding time
-    temp = np.random.choice(np.arange(len(pat0.shedLevelList)),
-                                      p = pat0.shedLevelList/np.sum(pat0.shedLevelList),
-                                      size = numOthersInfect)
-    newInfectTimes = [int(pat0.beginShedTime + x) for x in temp]
+        for newpatind in range(numOthersInfect):
+            # if verbose:
+            #     print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
+            #           str(newInfectSegments[newpatind]))
+            patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind],
+                                   pathDict, cityDict, simDict, parent=patList[0]))
+            clinDetectTimes.append(int(patList[-1].clinDiagTime))
 
-    for newpatind in range(numOthersInfect):
-        # if verbose:
-        #     print('Adding patient at infect time '+str(newInfectTimes[newpatind])+', segment '+
-        #           str(newInfectSegments[newpatind]))
-        patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict, cityDict, simDict,
-                               parent=pat0))
-        clinDetectTimes.append(int(patList[-1].clinDiagTime))
+        patFinishedInfectingList = [patList[0]]  # List of patients whose secondary infections have been added to patList
 
-    patFinishedInfectingList = [pat0]   # List of patients whose secondary infections have been added to patList
+        # We now step through each time step until one of two things happens:
+        #   1) We have a clinical detection AND a WES detection, or
+        #   2) The outbreak has died out on its own before any detection; big M is used for non-detection
 
-    # We now step through each time step until one of two things happens:
-    #   1) We have a clinical detection AND a WES detection, or
-    #   2) The outbreak has died out on its own before any detection; big M is used for non-detection
-
-    # Initialize a list of patients whose exit time has been exceeded; stop once the length of this list matches
-    #   the number of patients we've generated
-    patExitList = []
-    WESDetect, clinDetect = False, False  # Booleans for tracking if we've detected in each surveillance system
-    curr_t = 0  # initialize the start day of the outbreak
-    # Continue until all patients have exited the simulation OR both detection times have been identified
-    # OR until max time reached
-    while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
-            (curr_t < simDict['MdetectTime']) and (len(patList) < simDict['MpatientCount']):
-        # if verbose:
-        #     print('Day ' + str(curr_t) + ' starting...')
-        # Scan if we've reached a clinical detection time
-        if (min(clinDetectTimes) == curr_t) and (clinDetect is False):
-            simDetect_clin.append(curr_t)
-            clinDetect = True
-            infectedPats_clin.append(len(patList))
-            infectedPatGen_clin.append(int(patList[clinDetectTimes.index(min(clinDetectTimes))].gen))
-        # if verbose:
-        #     print('Clinical detection scanned')
-        # Do WES measurement if on a scheduled WES day
-        if np.mod(curr_t, cityDict['WESfreq']) == WESTestTime and (WESDetect is False):
-            WESresult, patGen = GetWESResult(patList, curr_t, infectSitePop, pathDict)
-            if WESresult is True:
-                WESTAT = np.random.choice([1, 2, 3], size=1, p=[0.35, 0.50, 0.15])[0]  # TODO: TRY DIFF DIST
-                simDetect_WES.append(curr_t + WESTAT)
-                WESDetect = True
-                infectedPats_WES.append(len(patList))
-                infectedPatGen_WES.append(patGen)
-        # if verbose:
-        #     print('WES detection scanned')
-        # Add new infections if we've reached the beginning of any patient's shedding time
-        for pat in patList:
-            if (pat.beginShedTime == curr_t) and (pat not in patFinishedInfectingList):
-                # Infect other patients; first, how many, according to (R_0, k_0)
-                numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
-                # Which segments are these patients a part of? Depends on segment spread
-                newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=pat.segmentSpreadProbs)
-                newInfectSegments = newInfectSegments.tolist()
-                # Which times do these infections occur? Sample uniformly across shedding time
-                temp = np.random.choice(np.arange(len(pat.shedLevelList)),
-                                        p=pat.shedLevelList / np.sum(pat.shedLevelList),
-                                        size=numOthersInfect)
-                newInfectTimes = [int(pat.beginShedTime + x) for x in temp]
-                # Add new infections
-                for newpatind in range(numOthersInfect):
-                    # if verbose:
-                    #     print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
-                    #           str(newInfectSegments[newpatind]))
-                    patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
-                                           cityDict, simDict, parent=pat))
-                    clinDetectTimes.append(int(patList[-1].clinDiagTime))
-                # Add current patient to finished list
-                patFinishedInfectingList.append(pat)
-        # if verbose:
-        #     print('New infections added')
-        # Add patients to exit list if simexittime exceeded
-        for pat in patList:
-            if (pat not in patExitList) and (pat.simexittime < curr_t):
-                patExitList.append(pat)
-                # Put default detection times if all patients have exited
-                if len(patList) == len(patExitList):
-                    if WESDetect is False:
-                        simDetect_WES.append(simDict['MdetectTime'])
-                        infectedPats_WES.append(len(patList))
-                        infectedPatGen_WES.append(-1)
-                    if clinDetect is False:
-                        simDetect_clin.append(simDict['MdetectTime'])
-                        infectedPats_clin.append(len(patList))
-                        infectedPats_clin.append(-1)
-        # if verbose:
-        #     print('Exit patients compiled')
-
-        # Increment time step
-        curr_t += 1
-        if curr_t == simDict['MdetectTime']:  # Put default values for detection times
-            if WESDetect is False:
-                simDetect_WES.append(simDict['MdetectTime'])
-                infectedPats_WES.append(len(patList))
-                infectedPatGen_WES.append(-1)
-            if clinDetect is False:
-                simDetect_clin.append(simDict['MdetectTime'])
+        # Initialize a list of patients whose exit time has been exceeded; stop once the length of this list matches
+        #   the number of patients we've generated
+        patExitList = []
+        WESDetect, clinDetect = False, False  # Booleans for tracking if we've detected in each surveillance system
+        curr_t = 0  # initialize the start day of the outbreak
+        # Continue until all patients have exited the simulation OR both detection times have been identified
+        # OR until max time reached
+        while (len(patList) > len(patExitList)) and (WESDetect is False or clinDetect is False) and \
+                (curr_t < simDict['MdetectTime']) and (len(patList) < simDict['MpatientCount']):
+            # if verbose:
+            #     print('Day ' + str(curr_t) + ' starting...')
+            # Scan if we've reached a sufficient number of clinical detection times
+            if (sum(1 for x in clinDetectTimes if x <= curr_t) >= pathDict['numClinCasesForDetection']) and \
+                    (clinDetect is False):
+                simDetect_clin.append(curr_t)
+                clinDetect = True
                 infectedPats_clin.append(len(patList))
-                infectedPatGen_clin.append(-1)
-        if len(patList) >= simDict['MpatientCount']:  # Put default value for detection time
-            if WESDetect is False:
-                simDetect_WES.append(simDict['MdetectTime'] * 2)
-                infectedPats_WES.append(len(patList))
-                infectedPatGen_WES.append(-1)
-            if clinDetect is False:
-                simDetect_clin.append(simDict['MdetectTime'] * 2)
-                infectedPats_clin.append(len(patList))
-                infectedPatGen_clin.append(-1)
+                infectedPatGen_clin.append(int(patList[clinDetectTimes.index(min(clinDetectTimes))].gen))  # Grab 1st instance
+            # if verbose:
+            #     print('Clinical detection scanned')
+            # Do WES measurement if on a scheduled WES day
+            if np.mod(curr_t, cityDict['WESfreq']) == WESTestTime and (WESDetect is False):
+                WESresult, patGen = GetWESResult(patList, curr_t, infectSitePop, pathDict)
+                if WESresult is True:
+                    WESTAT = GetWESTAT(cityDict)
+                    simDetect_WES.append(curr_t + WESTAT)
+                    WESDetect = True
+                    infectedPats_WES.append(len(patList))
+                    infectedPatGen_WES.append(patGen)
+            # if verbose:
+            #     print('WES detection scanned')
+            # Add new infections if we've reached the beginning of any patient's shedding time
+            for pat in patList:
+                if (pat.beginShedTime == curr_t) and (pat not in patFinishedInfectingList):
+                    # Infect other patients; first, how many, according to (R0curr, k0curr)
+                    numOthersInfect = sps.nbinom.rvs(nbinom_n, nbinom_p)
+                    # Which segments are these patients a part of? Depends on segment spread
+                    newInfectSegments = np.random.choice([0, 1, 2, 3], size=numOthersInfect, p=pat.segmentSpreadProbs)
+                    newInfectSegments = newInfectSegments.tolist()
+                    # Which times do these infections occur? Sample uniformly across shedding time
+                    temp = np.random.choice(np.arange(len(pat.shedLevelList)),
+                                            p=pat.shedLevelList / np.sum(pat.shedLevelList),
+                                            size=numOthersInfect)
+                    newInfectTimes = [int(pat.beginShedTime + x) for x in temp]
+                    # Add new infections
+                    for newpatind in range(numOthersInfect):
+                        # if verbose:
+                        #     print('Adding patient at infect time ' + str(newInfectTimes[newpatind]) + ', segment ' +
+                        #           str(newInfectSegments[newpatind]))
+                        patList.append(Patient(newInfectTimes[newpatind], newInfectSegments[newpatind], pathDict,
+                                               cityDict, simDict, parent=pat))
+                        clinDetectTimes.append(int(patList[-1].clinDiagTime))
+                    # Add current patient to finished list
+                    patFinishedInfectingList.append(pat)
+            # if verbose:
+            #     print('New infections added')
+            # Add patients to exit list if simexittime exceeded
+            for pat in patList:
+                if (pat not in patExitList) and (pat.simexittime < curr_t):
+                    patExitList.append(pat)
+                    # Put default detection times if all patients have exited
+                    if len(patList) == len(patExitList):
+                        if WESDetect is False:
+                            simDetect_WES.append(simDict['MdetectTime'])
+                            infectedPats_WES.append(simDict['MpatientCount'])
+                            infectedPatGen_WES.append(-1)
+                        if clinDetect is False:
+                            simDetect_clin.append(simDict['MdetectTime'])
+                            infectedPats_clin.append(simDict['MpatientCount'])
+                            infectedPatGen_clin.append(-1)
+
+            # Increment time step
+            curr_t += 1
+            if curr_t == simDict['MdetectTime']:  # Put default values for detection times
+                if WESDetect is False:
+                    simDetect_WES.append(simDict['MdetectTime'])
+                    infectedPats_WES.append(simDict['MpatientCount'])
+                    infectedPatGen_WES.append(-1)
+                if clinDetect is False:
+                    simDetect_clin.append(simDict['MdetectTime'])
+                    infectedPats_clin.append(simDict['MpatientCount'])
+                    infectedPatGen_clin.append(-1)
+            if len(patList) >= simDict['MpatientCount']:  # Put default value for detection time
+                if WESDetect is False:
+                    simDetect_WES.append(simDict['MdetectTime'] * 2)
+                    infectedPats_WES.append(simDict['MpatientCount'])
+                    infectedPatGen_WES.append(-1)
+                if clinDetect is False:
+                    simDetect_clin.append(simDict['MdetectTime'] * 2)
+                    infectedPats_clin.append(simDict['MpatientCount'])
+                    infectedPatGen_clin.append(-1)
+
+    return simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_clin, infectedPatGen_WES, infectedPatGen_clin
+
+
+simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_clin, infectedPatGen_WES, infectedPatGen_clin = \
+    RunSim(simDict, cityDict, pathDict, verbose=True)
 
 
 medianDiff = printHists(simDetect_WES, simDetect_clin, infectedPats_WES, infectedPats_clin,
-                        infectedPatGen_WES, infectedPatGen_clin, simDict, qToKeep=0.8)
+                        infectedPatGen_WES, infectedPatGen_clin, simDict, qToKeep=0.95)
 
 
 ###################
