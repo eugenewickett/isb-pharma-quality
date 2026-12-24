@@ -224,7 +224,7 @@ def solve_cost_optimization(file_path: str = "networkflowFiles/input_data_big.xl
 
     # 4. Decision Variables
     x = pulp.LpVariable.dicts("x", (cities, labs, pathogens), lowBound=0, cat=pulp.LpInteger)
-    y = pulp.LpVariable.dicts("y", (cities, labs), cat=pulp.LpBinary)
+    y = pulp.LpVariable.dicts("y", (cities, labs), cat=pulp.LpInteger)
     W = pulp.LpVariable.dicts("W", labs, cat=pulp.LpBinary)
     w = pulp.LpVariable.dicts("w", (labs, pathogens, resources), cat=pulp.LpBinary)
     u = pulp.LpVariable.dicts("u", (labs, resources), lowBound=0, cat=pulp.LpInteger)
@@ -232,7 +232,7 @@ def solve_cost_optimization(file_path: str = "networkflowFiles/input_data_big.xl
 
     # 5. Objective Function
     route_costs = pulp.lpSum(
-        route_fixed_costs[i, j] * y[i][j] + unit_transport_costs[i, j] * pulp.lpSum(x[i][j][k] for k in pathogens)
+        unit_transport_costs[i, j] * y[i][j]
         for i in cities for j in labs
     )
     process_costs = pulp.lpSum(
@@ -276,11 +276,12 @@ def solve_cost_optimization(file_path: str = "networkflowFiles/input_data_big.xl
 
     # (1c) Route activation
     for i in cities:
-        for j in labs: # TODO: Replace with tighter Big M later
-            model += (
-                pulp.lpSum(x[i][j][k] for k in pathogens) <= bigM * y[i][j],
-                f"Route_Activation_{i}_{j}"
-            )
+        for j in labs:  # TODO: Replace with tighter Big M later
+            for k in pathogens:
+                model += (
+                    x[i][j][k] <= y[i][j],
+                    f"Route_Activation_{i}_{j}_{k}"
+                )
 
     # (1d) Lab activation
     for j in labs:
@@ -495,7 +496,7 @@ def export_to_excel(soln_cost_df: pd.DataFrame,
 
 soln_cost_df, routes_df, routes_summary_df, new_resource_df, new_lab_df, \
     lab_pathgoen_equipped_df = solve_cost_optimization("networkflowFiles/input_data_big.xlsx", verbose=True,
-                            timeLimit=50, relativeGap=0.01, solverEngine='GUROBI')
+                            timeLimit=20, relativeGap=0.01, solverEngine='GUROBI')
 
 export_to_excel(soln_cost_df, routes_df, routes_summary_df, new_resource_df, new_lab_df, lab_pathgoen_equipped_df,
                 output_path="networkflowFiles/opt_output.xlsx")
