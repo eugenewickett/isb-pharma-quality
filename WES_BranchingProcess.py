@@ -31,7 +31,7 @@ STPcatchmentsInt = [int(x) for x in IndiaSTPcatchments]
 # plt.legend()
 # plt.show()
 
-N_SIM_main, N_SIM_sens = 20, 500  # Number of sim reps for the main block, and the sensitivity runs
+N_SIM_main, N_SIM_sens = 3000, 500  # Number of sim reps for the main block, and the sensitivity runs
 # SIMULATION SETTINGS DICTIONARY
 simDict = {
     'N_SIM': N_SIM_main,  # Number of simulation replications
@@ -667,8 +667,8 @@ def RunSim(simDict, cityDict, pathDict, verbose=True, patientVerbose=False):
     infectedPatGen_WES, infectedPatGen_clin = [], []
 
     for sim in range(simDict['N_SIM']):  # Main simulation loop
-        # if verbose:
-        #     print('Starting sim ' + str(sim) + '...')
+        if verbose and np.mod(sim,50)==0:
+            print('Starting sim ' + str(sim) + '...')
         R0curr = GetR0(pathDict)
         k0curr = Getk0(pathDict)  # Dispersion parameter
 
